@@ -4,6 +4,7 @@
 
 #undef main
 int main(int argc, char* argv[]) {
+	InitLog(); // 日志写入 logs/log.txt（每次启动覆盖旧日志）
 	dev();
 	SDL_Init(SDL_INIT_VIDEO); // 初始化SDL视频子系统
 
@@ -577,11 +578,8 @@ start:
 
 		// 尝试用默认程序打开文件（Windows）
 		std::cout << "别急！！！在开了在开了！！！" << std::endl;
-		std::string command = "start \"\" \"" + std::string(fileName) + "\"";
-		int result = system(command.c_str());
-
-		if (result != 0) {
-			std::cerr << "我操了，打不开了！！！ " << result << std::endl;
+		if (!OpenWithShell(fileName)) {
+			std::cerr << "我操了，打不开了！！！" << std::endl;
 		}
 
 		goto start;
@@ -892,7 +890,7 @@ start:
 						Uint16 Talk[100] = { 0x8FD9,0x662F,0x6211,0x725B,0x903C,0x7684,0x4F5C,0x8005,0 };
 						DrawUnicodeText(win, char_font, 48, Talk, { after.r, after.g, after.b, after.a }, WINDOW_W / 2 - 48 * 4, 160);
 						SDL_RenderPresent(win);
-						system("start https://francis442024.github.io/Francis_442024.github.io/");
+						OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
 						SDL_Delay(3000);
 					}
 					else {
@@ -1228,18 +1226,18 @@ start:
 			Uint16 text15[100] = { 0x8BF7,0x524D,0x5F80,0x5B98,0x7F51,0 };
 			DrawUnicodeText(win, char_font, 35, text15, { after.r, after.g, after.b, after.a }, WINDOW_W / 2 - 35 * 2, WINDOW_H / 2 - 60);
 			SDL_RenderPresent(win);
-			system("start https://francis442024.github.io/Francis_442024.github.io/");
+			OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
 			SDL_Delay(3000);
 			goto start;
 		}
 
 		if (What == "帮助") {
-			system(" start Helps.docx");
+			OpenWithShell("Helps.docx");
 			goto start;
 		}
 
 		if (What == "鸣谢") {
-			system(" start Thanks.mp4");
+			OpenWithShell("Thanks.mp4");
 			goto start;
 		}
 	}

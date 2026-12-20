@@ -20,13 +20,36 @@
 #include <locale> // 添加locale头文件以支持std::wstring_convert
 #include <codecvt> // 添加codecvt头文件以支持std::codecvt_utf8_utf16
 #include <dwmapi.h>
+#include <shellapi.h>
 #pragma comment(lib, "dwmapi.lib")
 #define WINDOW_W 1000
 #define WINDOW_H 600
 
-#define ColorText(b,q) SetConsoleTextAttribute(GetStdHandle(STD_OUTPUT_HANDLE),b*16+q)
+// 安全设置控制台文字颜色：GUI 子系统下没有控制台句柄时静默跳过
+#define ColorText(b,q) do { HANDLE _cth = GetStdHandle(STD_OUTPUT_HANDLE); if (_cth != NULL && _cth != INVALID_HANDLE_VALUE) SetConsoleTextAttribute(_cth, (WORD)(b*16+q)); } while (0)
 using namespace std;
 namespace fs = std::filesystem;
+
+// 初始化日志：把标准输出/错误输出重定向到 logs/log.txt。
+// 以 "w" 模式打开，每次启动都会覆盖上一次的旧日志；
+// 关闭调试控制台窗口后，所有调试输出（含启动横幅、结尾诗句等彩蛋）都会保留在这个文件里。
+inline void InitLog() {
+    std::error_code ec;
+    fs::create_directories("logs", ec);
+    FILE* f = std::freopen("logs/log.txt", "w", stdout);
+    if (f) {
+        // 源码中文为 GBK 字节，日志保持系统 ANSI 编码，记事本可直接正确显示
+        std::freopen("logs/log.txt", "a", stderr);
+        std::setvbuf(stdout, NULL, _IOLBF, 0);
+        std::setvbuf(stderr, NULL, _IONBF, 0);
+    }
+}
+
+// 用默认程序打开文件或网址。相比 system("start ...")，不会弹出临时控制台窗口。
+inline bool OpenWithShell(const std::string& target) {
+    HINSTANCE r = ShellExecuteA(NULL, "open", target.c_str(), NULL, NULL, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(r) > 32;
+}
 
 void TTF_QT(TTF_Font* ttffont) {
 	TTF_CloseFont(ttffont);

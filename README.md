@@ -23,13 +23,21 @@
 
 **其他**：设置中的"更新"会打开作者官网；"帮助"打开 `Helps.docx`；"鸣谢"播放 `Thanks.mp4`；"关于"显示 `Version Page.png`。
 
+## 日志
+
+程序为 Windows GUI 应用，**不显示调试控制台窗口**。所有原本输出到控制台的调试信息（包括启动时的横幅彩蛋、主题检测结果、运行提示、错误信息，以及退出时的诗句彩蛋）都会写入 exe 同目录下的 `logs/log.txt`：
+
+- 每次启动都会**覆盖**上一次的日志，文件中的内容始终对应最近一次运行。
+- 日志采用系统 ANSI（GBK）编码，可用 Windows 记事本直接打开查看中文。
+- `logs/` 目录在首次启动时自动创建。打开网页、帮助文档和鸣谢视频使用系统 Shell 关联程序，不会弹出临时命令行窗口。
+
 ## 运行环境
 
 - **操作系统**：Windows 10 及以上（使用了注册表 `RegGetValue`、`Dwmapi` 等 Windows 专有 API）。
 - **字体**：需安装微软雅黑（`msyh.ttc`），否则中文无法正常显示。
 - **运行库**：exe 需与下列 DLL 放在同一目录——`SDL2.dll`、`SDL2_image.dll`、`SDL2_ttf.dll`，以及 MinGW 构建所需的 `libgcc_s_seh-1.dll`、`libstdc++-6.dll`。仓库的 `dist/` 目录已备齐全部运行依赖，可直接运行。
 
-直接双击 `dist/Student-Nightmare.exe` 即可启动。首次运行会尝试在 `D:\` 根目录写入标记文件 `NoFirst.sn`；若本机没有 D 盘，控制台会提示写入失败，但程序仍可正常使用。
+直接双击 `dist/Student-Nightmare.exe` 即可启动。首次运行会尝试在 `D:\` 根目录写入标记文件 `NoFirst.sn`；若本机没有 D 盘，相关提示会记录在 `logs/log.txt` 中，程序仍可正常使用。
 
 ## 从源码构建
 
@@ -44,12 +52,14 @@
 ### MinGW / g++（本项目实测可用）
 
 ```bash
-g++ -std=c++20 -O2 -I<SDL2头文件目录> main.cpp \
+g++ -std=c++20 -O2 -mwindows -I<SDL2头文件目录> main.cpp \
     -o Student-Nightmare.exe \
     -L<SDL2导入库目录> \
     -lmingw32 -lSDL2main -lSDL2 -lSDL2_image -lSDL2_ttf \
-    -ldwmapi -ladvapi32
+    -ldwmapi -ladvapi32 -lshell32
 ```
+
+其中 `-mwindows` 用于构建无控制台的 GUI 子系统程序（调试输出改由 `logs/log.txt` 承接），`-lshell32` 用于 ShellExecute 打开外部文件/网址。
 
 编译后把上述 DLL 与 `*.png`、`*.bmp`、`msyh.ttc`、`Helps.docx`、`Thanks.mp4` 等资源放到 exe 同目录即可运行。
 
@@ -62,7 +72,8 @@ g++ -std=c++20 -O2 -I<SDL2头文件目录> main.cpp \
 ```
 .
 ├── main.cpp                       # 主程序：界面、事件循环与各功能模块
-├── TTF_NB.h                       # 工具库：文字/图片绘制、过渡动画、主题色、输入框等
+├── TTF_NB.h                       # 工具库：文字/图片绘制、过渡动画、主题色、日志初始化、ShellExecute 等
+├── logs/log.txt                   # 运行日志（每次启动覆盖，含调试输出与彩蛋，自动生成）
 ├── Student-NightmarePreview.sln   # Visual Studio 解决方案
 ├── Student-NightmarePreview.vcxproj
 ├── HomeWork.txt                   # "做作业"模块生成的示例作业
