@@ -176,7 +176,8 @@
         action('homeworkGenerate', {
             count: hwCount(),
             types: types,
-            max: parseInt($('hw-max').value, 10)
+            max: parseInt($('hw-max').value, 10),
+            exact: $('hw-exact').checked ? 1 : 0
         });
     });
 

@@ -182,6 +182,20 @@ body {
     background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .hw-type:hover span { background: var(--surface-hover); }
+.hw-exact { display: flex; align-items: center; gap: 10px; cursor: pointer; width: fit-content; }
+.hw-exact input { position: absolute; opacity: 0; pointer-events: none; }
+.hw-exact-track {
+    width: 38px; height: 22px; flex: none; border-radius: 11px; position: relative;
+    background: var(--surface-hover); border: 1px solid var(--border); transition: .2s;
+}
+.hw-exact-thumb {
+    position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--text-dim); transition: .2s;
+}
+.hw-exact input:checked + .hw-exact-track { background: var(--accent); border-color: var(--accent); }
+.hw-exact input:checked + .hw-exact-track .hw-exact-thumb { transform: translateX(16px); background: #fff; }
+.hw-exact-text { font-size: 13px; font-weight: 600; color: var(--text); }
+.hw-exact-text small { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--text-dim); }
 .hw-range-row { display: flex; align-items: center; gap: 16px; }
 .hw-range-row input[type=range] {
     flex: 1; accent-color: var(--accent); cursor: pointer;

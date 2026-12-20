@@ -319,7 +319,7 @@ static std::string QuestionText(const Question& q) {
 
 // 作业专用出题：按指定题型与数据范围生成，操作数落在 [1, max]
 // types 为包含 '+' '-' '*' '/' 的字符串；范围与题型由前端选项卡传入
-static Question MakeHomeworkQuestionRaw(const std::string& types, int max) {
+static Question MakeHomeworkQuestionRaw(const std::string& types, int max, bool exact) {
     Question q;
     std::string ops;
     for (char c : std::string("+-*/")) {
@@ -343,7 +343,18 @@ static Question MakeHomeworkQuestionRaw(const std::string& types, int max) {
         // 乘法限制操作数规模，避免结果过大（int 内安全）
         if (m > 1000) { a = 1 + rand() % 1000; b = 1 + rand() % 1000; }
         q.one = a; q.two = b; q.da = a * b;
-    } else { // 除法：除数取只含质因子 2、5 的数，结果必为有限小数（含整除）
+    } else if (exact) { // 整除模式：先定商与除数，再乘出被除数；避免 a÷a=1、÷1 这类平凡题
+        int quot, maxDiv;
+        if (m >= 4) {
+            quot = 2 + rand() % (m / 2 - 1);   // 商至少为 2
+            maxDiv = m / quot;                 // 保证被除数不超过 m
+        } else {
+            quot = 1; maxDiv = m;              // 数据范围过小时退化
+        }
+        q.two = maxDiv >= 2 ? 2 + rand() % (maxDiv - 1) : 1;
+        q.one = q.two * quot;                  // 必然整除，且落在数据范围内
+        q.da = (double)quot;
+    } else { // 默认模式：除数取只含质因子 2、5 的数，结果必为有限小数（含整除）
         static const int denCandidates[] = { 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 80, 100 };
         std::vector<int> dens;
         for (int d : denCandidates) if (d <= m) dens.push_back(d);
@@ -356,9 +367,10 @@ static Question MakeHomeworkQuestionRaw(const std::string& types, int max) {
 }
 
 // 作业出题入口：与闯关/测试共用同一套可解性校验
-static Question MakeHomeworkQuestion(const std::string& types, int max) {
+// exact=true 时除法题全部为整除题
+static Question MakeHomeworkQuestion(const std::string& types, int max, bool exact) {
     for (int i = 0; i < 32; ++i) {
-        Question q = MakeHomeworkQuestionRaw(types, max);
+        Question q = MakeHomeworkQuestionRaw(types, max, exact);
         if (IsQuestionSolvable(q)) return q;
     }
     Log("警告：作业题目连续 32 次未通过可解性校验，使用兜底题");
@@ -557,10 +569,10 @@ static std::string XmlEsc(const std::string& s) {
 }
 // 生成作业 Word 文档：教辅风格——居中标题、姓名/班级/日期/用时/得分栏、
 // 按题型分组、连续编号 + 答题横线、题目双栏、末尾另起一页参考答案。
-static std::string BuildHomeworkDocx(int count, const std::string& types, int max) {
+static std::string BuildHomeworkDocx(int count, const std::string& types, int max, bool exact) {
     std::vector<Question> qs;
     qs.reserve(count);
-    for (int i = 0; i < count; ++i) qs.push_back(MakeHomeworkQuestion(types, max));
+    for (int i = 0; i < count; ++i) qs.push_back(MakeHomeworkQuestion(types, max, exact));
     // 按 + - * / 顺序稳定排序，使同题型相邻，题号与答案顺序一致
     auto rank = [](char c) { switch (c) { case '+': return 0; case '-': return 1; case '*': return 2; default: return 3; } };
     std::stable_sort(qs.begin(), qs.end(),
@@ -580,6 +592,7 @@ static std::string BuildHomeworkDocx(int count, const std::string& types, int ma
     }
     std::string sub = "共 " + std::to_string(count) + " 题　·　数据范围 1–" +
         std::to_string(max) + "　·　" + (typeText.empty() ? "+" : typeText);
+    if (exact && types.find('/') != std::string::npos) sub += "　·　除法整除";
     doc += "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"100\"/></w:pPr>"
            "<w:r><w:rPr><w:sz w:val=\"18\"/><w:color w:val=\"666666\"/></w:rPr>"
            "<w:t xml:space=\"preserve\">" + XmlEsc(sub) + "</w:t></w:r></w:p>";
@@ -672,13 +685,13 @@ static std::string BuildHomeworkDocx(int count, const std::string& types, int ma
 }
 
 // 生成作业：数量、题型、数据范围由前端选项卡传入（全部在 C++ 出题）
-static void GenerateHomework(int count, const std::string& types, int max) {
+static void GenerateHomework(int count, const std::string& types, int max, bool exact) {
     if (count < 1) count = 1;
     if (count > 500) count = 500;
     std::string dir = DataDir("resources");
     EnsureDir(dir);
     std::string path = dir + "/HomeWork.docx";
-    std::string content = BuildHomeworkDocx(count, types, max);
+    std::string content = BuildHomeworkDocx(count, types, max, exact);
     std::ofstream f(fs::path(Utf8ToWide(path)), std::ios::binary | std::ios::trunc);
     if (f) {
         f.write(content.data(), (std::streamsize)content.size());
@@ -686,7 +699,7 @@ static void GenerateHomework(int count, const std::string& types, int max) {
         Log("文件已成功写入 resources/HomeWork.docx");
         Log("别急！！！在开了在开了！！！");
         Log("作业参数：数量 " + std::to_string(count) + "，题型 " + types +
-            "，数据范围 1-" + std::to_string(max));
+            "，数据范围 1-" + std::to_string(max) + (exact ? "，除法整除模式" : ""));
         OpenWithShell(path);
         RenderToast("已生成 " + std::to_string(count) + " 道题到 HomeWork.docx");
     } else {
@@ -975,7 +988,8 @@ static void HandleMessage(const std::string& json) {
         } else if (name == "homeworkGenerate") {
             GenerateHomework(ExtractInt(json, "count", 100),
                              ExtractStr(json, "types"),
-                             ExtractInt(json, "max", 50));
+                             ExtractInt(json, "max", 50),
+                             ExtractInt(json, "exact", 0) != 0);
         } else if (name == "testSubmit") {
             if (!g.testActive) return;
             double val = std::atof(ExtractStr(json, "answer").c_str());
