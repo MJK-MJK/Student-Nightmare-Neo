@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cctype>
 #include <ctime>
+#include <chrono>
 #include <cstdint>
 #include <climits>
 #include <cmath>
@@ -407,7 +408,7 @@ struct GameState {
     Question challenge;
     // 测试
     int testLeft = 0, testCorrect = 0, testWrong = 0;
-    std::time_t testStart = 0;
+    std::chrono::steady_clock::time_point testStart; // 高精度计时，支持 0.1 秒显示
     std::string testLevel = "Lv1"; // 进入测试时锁定的等级，整场出题与等级显示都以它为准
     Question testQ;
     bool testActive = false;
@@ -1160,7 +1161,7 @@ static void HandleMessage(const std::string& json) {
                 // 仅展示页面，等级由 score 指令下发（等级值已改为按大闯关正确题数计算）
             } else if (page == "test") {
                 g.testLeft = 50; g.testCorrect = 0; g.testWrong = 0;
-                g.testStart = std::time(nullptr); g.testActive = true;
+                g.testStart = std::chrono::steady_clock::now(); g.testActive = true;
                 // 进入测试时按当前等级锁定整场题型，题目与等级显示始终一致
                 g.testLevel = Lv(g.challengeCorrect);
                 g.testQ = MakeQuestion(g.testLevel);
@@ -1193,17 +1194,19 @@ static void HandleMessage(const std::string& json) {
                 if (g_hwnd) SetTimer(g_hwnd, 4, 250, nullptr);
             } else {
                 g.testActive = false;
-                double usedSec = std::difftime(std::time(nullptr), g.testStart);
+                double usedSec = std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - g.testStart).count();
                 int64_t earned = TestScore(g.testCorrect, usedSec);
                 g.score += earned; // 结算得分加入积分
                 RenderScore();     // 立即落盘并更新积分显示
-                int mins = (int)(usedSec / 60);
-                if (mins < 1) mins = 1;
+                char timeBuf[32];
+                snprintf(timeBuf, sizeof(timeBuf), "%.1f 秒", usedSec);
+                std::string timeText = timeBuf;
                 Log("测试结算：正确 " + std::to_string(g.testCorrect) + " 题，用时 " +
-                    std::to_string((int)usedSec) + " 秒，得分 +" + std::to_string(earned));
+                    timeText + "，得分 +" + std::to_string(earned));
                 Render("{\"cmd\":\"testResult\",\"correct\":" + std::to_string(g.testCorrect) +
                     ",\"wrong\":" + std::to_string(g.testWrong) +
-                    ",\"time\":\"" + std::to_string(mins) + " 分钟\"" +
+                    ",\"time\":\"" + timeText + "\"" +
                     ",\"earned\":" + std::to_string(earned) + "}");
             }
         } else if (name == "smart") {
