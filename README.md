@@ -56,15 +56,18 @@
 
 ### 从源码构建
 
-需要 MinGW64 的 `g++`，以及 WebView2 SDK 中的 `WebView2.h` 头文件。
+需要 MinGW64 的 `g++` 与 `windres`，以及 WebView2 SDK 中的 `WebView2.h` 头文件。品牌图标通过 Windows 资源脚本编译进 exe：
 
 ```bash
-g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.cpp \
+windres -i app.rc -o app_res.o
+g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.cpp app_res.o \
     -o Student-Nightmare-Neo.exe \
     -luser32 -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -ldwmapi
 ```
 
 其中 `-mwindows` 用于构建无控制台的 GUI 子系统程序（调试输出改由 `logs/log.txt` 承接）。`WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 需与 exe 同在主文件夹，`ui/`、`resources/` 也保留在主文件夹。
+
+**品牌标识**：缩写为 `SNn`，末尾 `n` 使用斜体且字号为 `N` 的黄金分割比（≈0.618），呼应 A320-neo 这类「新」版本后缀；同一标识已生成图标（`resources/app.ico`）并编译进 exe，窗口标题栏与资源管理器中均显示。
 
 ## 日志
 
@@ -80,10 +83,12 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 .
 ├── README.md                      # 项目说明
 ├── LICENSE.txt                    # GPL-3.0 许可证
+├── app.rc                         # Windows 图标资源脚本（图标编译进 exe）
 ├── src/
 │   └── webview_main.cpp           # C++ 宿主：全部业务逻辑 + WebView2 消息桥
 ├── ui/                            # 界面层：index.html / style.css / app.js（纯视图）
 ├── resources/
+│   ├── app.ico                    # 品牌图标 SNn（n 斜体，高度为 N 的黄金分割比）
 │   ├── Helps.docx                 # 帮助文档
 │   ├── HomeWork.docx              # "做作业"模块生成的 Word 作业（教辅排版 + 参考答案，自动生成）
 │   └── Thanks.mp4                 # 鸣谢视频

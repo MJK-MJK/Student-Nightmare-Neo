@@ -1,0 +1,4 @@
+#include <windows.h>
+
+// Student-Nightmare-Neo 品牌图标（SNn，n 为斜体且高度为 N 的黄金分割比）
+1 ICON "resources/app.ico"
