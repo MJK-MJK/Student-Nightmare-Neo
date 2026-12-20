@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cctype>
 #include <ctime>
+#include <cstdint>
 
 namespace fs = std::filesystem;
 
@@ -156,7 +157,7 @@ static void RenderToast(const std::string& text);
 static void RenderSmart(const std::string& text);
 
 // 等级：与原程序 Lv() 一致
-static std::string Lv(int score) {
+static std::string Lv(int64_t score) {
     if (score < 50) return "Lv1";
     if (score < 100) return "Lv2";
     if (score < 200) return "Lv3";
@@ -255,7 +256,7 @@ static std::string QuestionText(const Question& q) {
 
 // ---------- 游戏状态 ----------
 struct GameState {
-    int score = 0;
+    int64_t score = 0; // 高精度积分，避免累计加减分溢出
     std::string currentPage = "home";
     Question challenge;
     // 测试
@@ -266,37 +267,111 @@ struct GameState {
 };
 static GameState g;
 
-// ---------- 积分持久化 ----------
-// 积分是用户进度数据，与「每次启动覆盖」的日志分开保存：
-// 写入项目根目录的 score.txt（exe 位于 bin/ 时自动定位到上一级），web-dist 分发包则落在自身根目录。
-static std::string ScorePath() {
-    return RootDir() + "/score.txt";
+// ---------- 积分持久化（高精度加密 + 校验的二进制存档）----------
+// 积分是用户进度数据，与「每次启动覆盖」的日志分开保存。
+// 积分用 64 位高精度整数存储与运算，避免累计加减分时的整数溢出。
+// 存档 score.dat 为固定 24 字节二进制：magic + version + 两个 32 位密文半字 + 64 位 FNV-1a 校验和。
+// 积分先提升为 uint64_t，再拆成高/低两个 32 位半字分别做可逆混淆；
+// 半字运算全部在无符号域进行并按 2^32 显式取模（标准定义的行为，不是有符号溢出）。
+// 直接改字节或用记事本编辑都会破坏校验，从而被识别为篡改并回退到 0 分。
+// 说明：这是防「随意更改」的轻量保护，不是用于对抗逆向工程的强加密。
+static const uint32_t SCORE_MAGIC = 0x534E524Bu; // "SNRK" 文件标识
+static const uint32_t SCORE_VERSION = 2u;
+static const uint32_t SCORE_KEY_A = 0x5A17C3E9u; // 硬编码密钥（混淆用）
+static const uint32_t SCORE_KEY_B = 0x1B6D8F23u;
+static const uint32_t SCORE_KEY_C = 0x7E4A9D51u;
+static const uint32_t SCORE_KEY_D = 0x3F9A2C67u;
+
+static uint32_t RotL32(uint32_t x, unsigned n) { return (x << n) | (x >> (32 - n)); }
+static uint32_t RotR32(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
+
+// 单个 32 位半字的可逆混淆：移位 + 异或 + 加法（全程无符号、显式取模）
+static uint32_t MixHalf(uint32_t v, uint32_t k) {
+    uint32_t x = v ^ k;
+    x = RotL32(x, 5);
+    x = (x + (k ^ SCORE_KEY_B)) & 0xFFFFFFFFu;
+    x ^= SCORE_KEY_C;
+    x = RotL32(x, 11);
+    return x;
 }
-static int LoadScore() {
-    std::ifstream f(fs::path(Utf8ToWide(ScorePath())), std::ios::binary);
-    if (!f) return 0;
-    std::string line;
-    if (!std::getline(f, line)) return 0;
-    size_t p = 0;
-    // 容忍 UTF-8 BOM 与前置空白
-    if (line.size() >= 3 && (unsigned char)line[0] == 0xEF &&
-        (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF) p = 3;
-    while (p < line.size() && (line[p] == ' ' || line[p] == '\t' || line[p] == '\r')) ++p;
-    try {
-        long long v = std::stoll(line.substr(p));
-        return (int)v;
-    } catch (...) {
-        Log("积分文件损坏，已按 0 分重新开始");
+static uint32_t UnmixHalf(uint32_t x, uint32_t k) {
+    x = RotR32(x, 11);
+    x ^= SCORE_KEY_C;
+    x = (x - (k ^ SCORE_KEY_B)) & 0xFFFFFFFFu;
+    x = RotR32(x, 5);
+    return x ^ k;
+}
+static void EncryptScore(int64_t value, uint32_t& lo, uint32_t& hi) {
+    uint64_t u = (uint64_t)value;
+    lo = MixHalf((uint32_t)(u & 0xFFFFFFFFull), SCORE_KEY_A);
+    hi = MixHalf((uint32_t)(u >> 32), SCORE_KEY_D);
+}
+static int64_t DecryptScore(uint32_t lo, uint32_t hi) {
+    uint64_t u = ((uint64_t)UnmixHalf(hi, SCORE_KEY_D) << 32) | UnmixHalf(lo, SCORE_KEY_A);
+    return (int64_t)u;
+}
+// FNV-1a 64 位校验和（比 32 位更难碰撞）
+static uint64_t Fnv1a64(const uint8_t* p, size_t n) {
+    uint64_t h = 14695981039346656037ull;
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+static std::string ScorePath() {
+    return RootDir() + "/score.dat";
+}
+static int64_t LoadScore() {
+    std::error_code ec;
+    std::string path = ScorePath();
+    if (!fs::exists(fs::path(Utf8ToWide(path)), ec)) {
+        // 兼容旧版明文存档：首次升级时读取旧 score.txt，之后由 SaveScore 写成加密格式
+        std::string legacy = RootDir() + "/score.txt";
+        if (fs::exists(fs::path(Utf8ToWide(legacy)), ec)) {
+            std::ifstream lf(fs::path(Utf8ToWide(legacy)), std::ios::binary);
+            std::string line;
+            if (lf && std::getline(lf, line)) {
+                try {
+                    int64_t v = (int64_t)std::stoll(line);
+                    Log("已从旧版明文存档迁移积分: " + std::to_string(v));
+                    return v;
+                } catch (...) {}
+            }
+        }
         return 0;
     }
+    uint32_t w[4] = { 0, 0, 0, 0 };
+    uint64_t check = 0;
+    std::ifstream f(fs::path(Utf8ToWide(path)), std::ios::binary);
+    if (!f) return 0;
+    f.read((char*)w, sizeof(w));
+    f.read((char*)&check, sizeof(check));
+    if (!f) {
+        Log("积分存档长度异常，已按 0 分重新开始");
+        return 0;
+    }
+    if (w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION) {
+        Log("积分存档格式不符，已按 0 分重新开始");
+        return 0;
+    }
+    if (Fnv1a64((const uint8_t*)w, 16) != check) {
+        Log("积分存档校验失败（疑似篡改），已按 0 分重新开始");
+        return 0;
+    }
+    return (int64_t)DecryptScore(w[2], w[3]);
 }
 static void SaveScore() {
+    uint32_t w[4] = { 0, 0, 0, 0 };
+    w[0] = SCORE_MAGIC;
+    w[1] = SCORE_VERSION;
+    EncryptScore((int64_t)g.score, w[2], w[3]);
+    uint64_t check = Fnv1a64((const uint8_t*)w, 16);
     std::ofstream f(fs::path(Utf8ToWide(ScorePath())), std::ios::trunc | std::ios::binary);
     if (f) {
-        f << std::to_string(g.score) << "\n";
+        f.write((const char*)w, sizeof(w));
+        f.write((const char*)&check, sizeof(check));
         f.flush();
     } else {
-        Log("警告：无法保存积分到 score.txt");
+        Log("警告：无法保存积分到 score.dat");
     }
 }
 

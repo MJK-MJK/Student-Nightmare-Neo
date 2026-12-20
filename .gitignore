@@ -372,4 +372,5 @@ web-dist/
 .build/
 Student-Nightmare.exe.WebView2/
 logs/
+score.dat
 score.txt
