@@ -370,7 +370,7 @@ FodyWeavers.xsd
 *.pdb
 web-dist/
 .build/
-Student-Nightmare.exe.WebView2/
+*.exe.WebView2/
 logs/
 score.dat
 score.txt

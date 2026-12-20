@@ -1,4 +1,4 @@
-# Student-Nightmare（学生噩梦）
+# Student-Nightmare-Neo（学生噩梦）
 
 一款 Windows 图形化**学生练习程序**，界面与交互均为中文。它面向学生提供数学口算练习：闯关模式、限时测试、自动生成作业，并通过积分和等级系统记录练习进度；同时提供表达式计算器等辅助功能。程序完全离线运行，不联网、不收集任何数据。
 
@@ -38,7 +38,7 @@
 1. **从源码构建**：按下方"从源码构建"用 MinGW64 编译，并把 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 与 `ui/`、`resources/`、`logs/` 放到 exe 同目录。
 2. **使用分发包**：`web-dist/` 是完整分发包（exe + 全部依赖与资源），可直接整体拷贝分发——该目录按约定不入库，请从构建产物或发布页获取。
 
-程序入口为 `Student-Nightmare.exe`，双击即可启动；`ui/`、`resources/`、`logs/` 位于同目录。
+程序入口为 `Student-Nightmare-Neo.exe`，双击即可启动；`ui/`、`resources/`、`logs/` 位于同目录。
 
 - **依赖**：需要系统已安装 **Microsoft Edge WebView2 Runtime**（Win10/11 通常自带；若无，需从微软官网安装 Evergreen Runtime）。
 - 打开网页、帮助文档和鸣谢视频使用系统 Shell 关联程序，不会弹出临时命令行窗口。
@@ -60,7 +60,7 @@
 
 ```bash
 g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.cpp \
-    -o Student-Nightmare.exe \
+    -o Student-Nightmare-Neo.exe \
     -luser32 -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -ldwmapi
 ```
 
@@ -94,7 +94,7 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 └── web-dist/                      # 完整分发包（exe + 依赖 + 资源，不入库）
 
 # 以下为编译/运行产物，均不入库：
-#   Student-Nightmare.exe、WebView2Loader.dll、libgcc_s_seh-1.dll、libstdc++-6.dll
+#   Student-Nightmare-Neo.exe、WebView2Loader.dll、libgcc_s_seh-1.dll、libstdc++-6.dll
 ```
 
 ## 已知问题与限制

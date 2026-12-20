@@ -1,4 +1,4 @@
-// Student-Nightmare — WebView2 版宿主程序
+// Student-Nightmare-Neo — WebView2 版宿主程序
 // Copyright(c) 2026 Francis442024. Licensed under GNU GPL v3.0
 //
 // 架构约定：所有功能逻辑（等级、出题、判分、积分、计算器、彩蛋、作业）都由本
@@ -119,7 +119,7 @@ static void InitLog() {
         f << "#      该副本不是正版，内部测试版本      #\n";
         f << "#                                        #\n";
         f << "##########################################\n";
-        f << "Student-Nightmare WebView Edition 启动\n";
+        f << "Student-Nightmare-Neo WebView Edition 启动\n";
         Log("Dark");
         Log("Light");
         Log("新用户！");
@@ -1158,13 +1158,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     HMODULE mod = LoadLibraryA("WebView2Loader.dll");
     if (!mod) {
         Log("无法加载 WebView2Loader.dll");
-        MessageBoxA(0, "缺少 WebView2Loader.dll，请确保与 exe 在同一目录。", "Student-Nightmare", MB_ICONERROR);
+        MessageBoxA(0, "缺少 WebView2Loader.dll，请确保与 exe 在同一目录。", "Student-Nightmare-Neo", MB_ICONERROR);
         return 1;
     }
     g_createEnv = (FnCreateEnv)GetProcAddress(mod, "CreateCoreWebView2EnvironmentWithOptions");
     if (!g_createEnv) {
         Log("无法定位 WebView2 入口");
-        MessageBoxA(0, "WebView2Loader.dll 版本不兼容。", "Student-Nightmare", MB_ICONERROR);
+        MessageBoxA(0, "WebView2Loader.dll 版本不兼容。", "Student-Nightmare-Neo", MB_ICONERROR);
         return 1;
     }
     auto fnVer = (FnGetVersion)GetProcAddress(mod, "GetAvailableCoreWebView2BrowserVersionString");
@@ -1185,7 +1185,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     if (!RegisterClassW(&wc)) { Log("窗口类注册失败"); return 1; }
 
-    std::wstring title = Utf8ToWide("Student-Nightmare · 学生练习");
+    std::wstring title = Utf8ToWide("Student-Nightmare-Neo · 学生练习");
     g_hwnd = CreateWindowW(L"StudentNightmareWebView", title.c_str(),
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1040, 720,
         nullptr, nullptr, hInst, nullptr);
@@ -1196,7 +1196,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     HRESULT hr = g_createEnv(nullptr, nullptr, nullptr, new EnvHandler());
     if (FAILED(hr)) {
         Log("WebView2 环境初始化失败");
-        MessageBoxA(0, "无法初始化 WebView2，请确认已安装 Edge WebView2 运行时。", "Student-Nightmare", MB_ICONERROR);
+        MessageBoxA(0, "无法初始化 WebView2，请确认已安装 Edge WebView2 运行时。", "Student-Nightmare-Neo", MB_ICONERROR);
         return 1;
     }
 

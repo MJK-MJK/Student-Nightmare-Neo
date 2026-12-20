@@ -68,6 +68,8 @@ body {
     background: linear-gradient(135deg, var(--accent), var(--accent2));
     box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 45%, transparent);
 }
+/* 缩写 SNn：末尾 n 斜体，呼应 A320-neo 的“新”版本后缀 */
+.brand-mark i { font-style: italic; font-size: 1.15em; letter-spacing: 0; }
 .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: .3px; }
 .brand p { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
 .topbar-actions { display: flex; gap: 10px; }

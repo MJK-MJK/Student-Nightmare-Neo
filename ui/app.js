@@ -1,4 +1,4 @@
-/* Student-Nightmare WebView Edition — 纯界面层
+/* Student-Nightmare-Neo WebView Edition — 纯界面层
  * 约定：本文件不含任何业务逻辑（题目生成、判分、积分、等级、计算器、彩蛋
  * 全部由 C++ 宿主实现）。这里只做两件事：
  *   1) 把用户操作通过 WebMessage 发给 C++；
