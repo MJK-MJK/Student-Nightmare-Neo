@@ -491,31 +491,207 @@ static void OpenWithShell(const std::string& target) {
     ShellExecuteA(NULL, "open", target.c_str(), NULL, NULL, SW_SHOWNORMAL);
 }
 
+// ---------- DOCX 生成（纯标准库：store 模式 ZIP + 最小 OOXML 部件）----------
+// Word 文档本质是 ZIP 包。这里不引入任何第三方压缩库，用不压缩的 store 方式
+// 打包几个最小 OOXML 部件，即可生成能被 Word / WPS 正常打开的 .docx。
+static void Put16(std::string& s, uint16_t v) {
+    s.push_back((char)(v & 0xFF)); s.push_back((char)(v >> 8));
+}
+static void Put32(std::string& s, uint32_t v) {
+    for (int i = 0; i < 4; ++i) s.push_back((char)((v >> (8 * i)) & 0xFF));
+}
+static uint32_t Crc32(const std::string& d) {
+    static uint32_t table[256]; static bool ready = false;
+    if (!ready) {
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            table[i] = c;
+        }
+        ready = true;
+    }
+    uint32_t crc = 0xFFFFFFFFu;
+    for (unsigned char b : d) crc = table[(crc ^ b) & 0xFFu] ^ (crc >> 8);
+    return crc ^ 0xFFFFFFFFu;
+}
+struct ZipPart { std::string name, data; };
+static std::string PackZip(const std::vector<ZipPart>& parts) {
+    std::string local, central;
+    for (const ZipPart& p : parts) {
+        uint32_t off = (uint32_t)local.size();
+        uint32_t crc = Crc32(p.data), sz = (uint32_t)p.data.size();
+        Put32(local, 0x04034b50u); Put16(local, 20); Put16(local, 0);
+        Put16(local, 0); Put16(local, 0); Put16(local, 0x21); // store, 1980-01-01
+        Put32(local, crc); Put32(local, sz); Put32(local, sz);
+        Put16(local, (uint16_t)p.name.size()); Put16(local, 0);
+        local += p.name; local += p.data;
+        Put32(central, 0x02014b50u);
+        Put16(central, 20); Put16(central, 20); Put16(central, 0); Put16(central, 0);
+        Put16(central, 0); Put16(central, 0x21);
+        Put32(central, crc); Put32(central, sz); Put32(central, sz);
+        Put16(central, (uint16_t)p.name.size());
+        Put16(central, 0); Put16(central, 0); Put16(central, 0); Put16(central, 0);
+        Put32(central, 0); Put32(central, off);
+        central += p.name;
+    }
+    std::string out = local + central;
+    uint32_t cdOff = (uint32_t)local.size(), cdSize = (uint32_t)central.size();
+    Put32(out, 0x06054b50u); Put16(out, 0); Put16(out, 0);
+    Put16(out, (uint16_t)parts.size()); Put16(out, (uint16_t)parts.size());
+    Put32(out, cdSize); Put32(out, cdOff); Put16(out, 0);
+    return out;
+}
+static std::string XmlEsc(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+        switch (c) {
+        case '&': o += "&amp;"; break;
+        case '<': o += "&lt;"; break;
+        case '>': o += "&gt;"; break;
+        case '"': o += "&quot;"; break;
+        case '\'': o += "&apos;"; break;
+        default: o += c;
+        }
+    }
+    return o;
+}
+// 生成作业 Word 文档：教辅风格——居中标题、姓名/班级/日期/用时/得分栏、
+// 按题型分组、连续编号 + 答题横线、题目双栏、末尾另起一页参考答案。
+static std::string BuildHomeworkDocx(int count, const std::string& types, int max) {
+    std::vector<Question> qs;
+    qs.reserve(count);
+    for (int i = 0; i < count; ++i) qs.push_back(MakeHomeworkQuestion(types, max));
+    // 按 + - * / 顺序稳定排序，使同题型相邻，题号与答案顺序一致
+    auto rank = [](char c) { switch (c) { case '+': return 0; case '-': return 1; case '*': return 2; default: return 3; } };
+    std::stable_sort(qs.begin(), qs.end(),
+        [&](const Question& a, const Question& b) { return rank(a.symbol) < rank(b.symbol); });
+
+    std::string doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+    doc += "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>";
+    // 标题
+    doc += "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"60\"/></w:pPr>"
+           "<w:r><w:rPr><w:rFonts w:eastAsia=\"微软雅黑\"/><w:b/><w:sz w:val=\"36\"/><w:szCs w:val=\"36\"/></w:rPr>"
+           "<w:t>数学口算题卡</w:t></w:r></w:p>";
+    // 副标题：参数摘要
+    std::string typeText;
+    for (char c : std::string("+-*/")) if (types.find(c) != std::string::npos) {
+        if (!typeText.empty()) typeText += " ";
+        typeText += SymbolText(c);
+    }
+    std::string sub = "共 " + std::to_string(count) + " 题　·　数据范围 1–" +
+        std::to_string(max) + "　·　" + (typeText.empty() ? "+" : typeText);
+    doc += "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"100\"/></w:pPr>"
+           "<w:r><w:rPr><w:sz w:val=\"18\"/><w:color w:val=\"666666\"/></w:rPr>"
+           "<w:t xml:space=\"preserve\">" + XmlEsc(sub) + "</w:t></w:r></w:p>";
+    // 信息栏
+    doc += "<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"21\"/></w:rPr>"
+           "<w:t xml:space=\"preserve\">姓名：____________　班级：________　日期：________　用时：________　得分：________</w:t></w:r></w:p>";
+    // 第 1 节（单栏）结束
+    doc += "<w:p><w:pPr><w:sectPr>"
+           "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
+           "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
+           "<w:cols w:num=\"1\"/></w:sectPr></w:pPr></w:p>";
+    // 题目（按题型分组，双栏）
+    static const char* kCn[] = { "一", "二", "三", "四" };
+    static const char* kOpName[] = { "加法运算", "减法运算", "乘法运算", "除法运算" };
+    int groupCount[4] = { 0, 0, 0, 0 };
+    for (const Question& q : qs) groupCount[rank(q.symbol)]++;
+    int idx = 0, gi = 0;
+    for (int op = 0; op < 4; ++op) {
+        if (groupCount[op] == 0) continue;
+        std::string head = std::string(kCn[gi++]) + "、" + kOpName[op] +
+            "（共 " + std::to_string(groupCount[op]) + " 题）";
+        doc += "<w:p><w:pPr><w:spacing w:before=\"140\" w:after=\"60\"/></w:pPr>"
+               "<w:r><w:rPr><w:b/><w:sz w:val=\"24\"/></w:rPr><w:t>" + XmlEsc(head) + "</w:t></w:r></w:p>";
+        for (const Question& q : qs) {
+            if (rank(q.symbol) != op) continue;
+            std::string line = std::to_string(++idx) + ". " + std::to_string(q.one) + " " +
+                SymbolText(q.symbol) + " " + std::to_string(q.two) + " = ________";
+            doc += "<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr>"
+                   "<w:r><w:rPr><w:sz w:val=\"22\"/></w:rPr>"
+                   "<w:t xml:space=\"preserve\">" + XmlEsc(line) + "</w:t></w:r></w:p>";
+        }
+    }
+    // 第 2 节（双栏）结束：连续分节
+    doc += "<w:p><w:pPr><w:sectPr><w:type w:val=\"continuous\"/>"
+           "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
+           "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
+           "<w:cols w:num=\"2\" w:space=\"425\"/></w:sectPr></w:pPr></w:p>";
+    // 参考答案（第 3 节，单栏，另起一页）
+    doc += "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"120\"/></w:pPr>"
+           "<w:r><w:rPr><w:rFonts w:eastAsia=\"微软雅黑\"/><w:b/><w:sz w:val=\"32\"/></w:rPr>"
+           "<w:t>参考答案</w:t></w:r></w:p>";
+    std::string ansLine; int perLine = 0;
+    auto flushAns = [&]() {
+        if (ansLine.empty()) return;
+        doc += "<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr>"
+               "<w:r><w:rPr><w:sz w:val=\"20\"/></w:rPr>"
+               "<w:t xml:space=\"preserve\">" + XmlEsc(ansLine) + "</w:t></w:r></w:p>";
+        ansLine.clear();
+    };
+    for (size_t i = 0; i < qs.size(); ++i) {
+        std::string item = std::to_string(i + 1) + ". " + FormatNumber(qs[i].da);
+        ansLine += (ansLine.empty() ? "" : "　　") + item;
+        if (++perLine >= 8) { flushAns(); perLine = 0; }
+    }
+    flushAns();
+    doc += "<w:sectPr><w:type w:val=\"nextPage\"/>"
+           "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
+           "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
+           "<w:cols w:num=\"1\"/></w:sectPr></w:body></w:document>";
+
+    std::vector<ZipPart> parts;
+    parts.push_back({ "[Content_Types].xml",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+        "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+        "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+        "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
+        "</Types>" });
+    parts.push_back({ "_rels/.rels",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+        "</Relationships>" });
+    parts.push_back({ "word/_rels/document.xml.rels",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+        "</Relationships>" });
+    parts.push_back({ "word/styles.xml",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+        "<w:docDefaults><w:rPrDefault><w:rPr>"
+        "<w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"宋体\"/>"
+        "<w:sz w:val=\"21\"/><w:szCs w:val=\"21\"/></w:rPr></w:rPrDefault></w:docDefaults>"
+        "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"
+        "</w:styles>" });
+    parts.push_back({ "word/document.xml", doc });
+    return PackZip(parts);
+}
+
 // 生成作业：数量、题型、数据范围由前端选项卡传入（全部在 C++ 出题）
 static void GenerateHomework(int count, const std::string& types, int max) {
     if (count < 1) count = 1;
     if (count > 500) count = 500;
-    std::string body;
-    for (int i = 0; i < count; i++) {
-        Question q = MakeHomeworkQuestion(types, max);
-        body += std::to_string(q.one) + SymbolText(q.symbol) + std::to_string(q.two) + "=         \n";
-    }
     std::string dir = DataDir("resources");
     EnsureDir(dir);
-    std::string path = dir + "/HomeWork.txt";
+    std::string path = dir + "/HomeWork.docx";
+    std::string content = BuildHomeworkDocx(count, types, max);
     std::ofstream f(fs::path(Utf8ToWide(path)), std::ios::binary | std::ios::trunc);
     if (f) {
-        f << "This is your homework. Keep going!\n" << body;
+        f.write(content.data(), (std::streamsize)content.size());
         f.close();
-        Log("文件已成功写入 resources/HomeWork.txt");
+        Log("文件已成功写入 resources/HomeWork.docx");
         Log("别急！！！在开了在开了！！！");
         Log("作业参数：数量 " + std::to_string(count) + "，题型 " + types +
             "，数据范围 1-" + std::to_string(max));
         OpenWithShell(path);
-        RenderToast("已生成 " + std::to_string(count) + " 道题到 HomeWork.txt");
+        RenderToast("已生成 " + std::to_string(count) + " 道题到 HomeWork.docx");
     } else {
         Log("我操了！无法创建或写入文件！");
-        RenderToast("无法写入 HomeWork.txt");
+        RenderToast("无法写入 HomeWork.docx");
     }
 }
 
