@@ -57,6 +57,13 @@
                 if ($('ch-level')) $('ch-level').textContent = m.level;
                 if ($('hw-level')) $('hw-level').textContent = m.level;
                 if ($('test-level')) $('test-level').textContent = m.level;
+                // 等级进度条 + 文字（数据由 C++ 下发，纯显示）
+                var pct = Math.max(0, Math.min(100, Number(m.progress) || 0));
+                var tip = m.progressTip || '';
+                if ($('home-progress-fill')) $('home-progress-fill').style.width = pct + '%';
+                if ($('home-progress-tip')) $('home-progress-tip').textContent = tip;
+                if ($('ch-progress-fill')) $('ch-progress-fill').style.width = pct + '%';
+                if ($('ch-progress-tip')) $('ch-progress-tip').textContent = tip;
                 break;
             case 'challenge':
                 if ($('ch-levelbadge')) $('ch-levelbadge').textContent = m.level + ' · ' + m.levelName;

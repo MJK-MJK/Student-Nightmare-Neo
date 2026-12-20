@@ -177,6 +177,20 @@ static std::string LevelName(const std::string& level) {
     if (level == "Lv4") return "进阶";
     return "大师";
 }
+// 等级进度：当前等级区间内的完成百分比 + 文字提示，供主页/大闯关进度条显示
+static void LevelProgress(int64_t correct, int& percent, std::string& tip) {
+    static const int64_t thresholds[] = { 0, 50, 100, 200, 500 };
+    static const char* names[] = { "Lv1", "Lv2", "Lv3", "Lv4", "Lv5" };
+    int idx = 0;
+    for (int i = 4; i >= 0; --i) if (correct >= thresholds[i]) { idx = i; break; }
+    if (idx >= 4) { percent = 100; tip = "大闯关正确 " + std::to_string(correct) + " 题 · 已达最高等级 Lv5"; return; }
+    int64_t lo = thresholds[idx], hi = thresholds[idx + 1];
+    percent = (int)((correct - lo) * 100 / (hi - lo));
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    tip = "大闯关正确 " + std::to_string(correct) + " 题 · 距 " + names[idx + 1] +
+          " 还差 " + std::to_string(hi - correct) + " 题";
+}
 
 // 原题随机函数 someTime()：按系统时间 + 随机数生成 0..finally-1 的数
 static int SomeTime(int finally) {
@@ -985,7 +999,13 @@ static void RenderToast(const std::string& text) {
 static void RenderScore() {
     SaveProgress(); // 积分或正确题数变动都经过这里，变动后立即落盘（关闭程序或崩溃都不丢失）
     if (!g_webview) return;
+    int percent = 0;
+    std::string tip;
+    LevelProgress(g.challengeCorrect, percent, tip);
     Render("{\"cmd\":\"score\",\"score\":" + std::to_string(g.score) +
+        ",\"correct\":" + std::to_string(g.challengeCorrect) +
+        ",\"progress\":" + std::to_string(percent) +
+        ",\"progressTip\":\"" + JsonEscape(tip) + "\"" +
         ",\"level\":\"" + Lv(g.challengeCorrect) + "\"}");
 }
 static void RenderChallenge() {
