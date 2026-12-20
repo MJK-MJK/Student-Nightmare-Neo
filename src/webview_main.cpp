@@ -1462,7 +1462,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     if (!RegisterClassW(&wc)) { Log("窗口类注册失败"); return 1; }
 
-    std::wstring title = Utf8ToWide("Student-Nightmare-Neo · 学生练习");
+    std::wstring title = Utf8ToWide("Student-Nightmare-Neo");
     g_hwnd = CreateWindowW(L"StudentNightmareWebView", title.c_str(),
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1040, 720,
         nullptr, nullptr, hInst, nullptr);
