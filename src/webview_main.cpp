@@ -409,6 +409,7 @@ struct GameState {
     // 测试
     int testLeft = 0, testCorrect = 0, testWrong = 0;
     std::chrono::steady_clock::time_point testStart; // 高精度计时，支持 0.1 秒显示
+    bool testTimingStarted = false; // 计时是否已经开始（第一次提交时才启动）
     std::string testLevel = "Lv1"; // 进入测试时锁定的等级，整场出题与等级显示都以它为准
     Question testQ;
     bool testActive = false;
@@ -1034,8 +1035,12 @@ static void RenderTestQuestion() {
 // 做题页实时计时：由 timer 5 每 100ms 驱动下发，单位秒、精确到 0.1 秒
 static void RenderTestTimer() {
     if (!g.testActive) return;
-    double usedSec = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - g.testStart).count();
+    // 计时从第一次提交开始；未开始前固定显示 0.0 秒
+    double usedSec = 0.0;
+    if (g.testTimingStarted) {
+        usedSec = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - g.testStart).count();
+    }
     char buf[32];
     snprintf(buf, sizeof(buf), "%.1f", usedSec);
     Render("{\"cmd\":\"testTimer\",\"text\":\"用时 " + std::string(buf) + " 秒\"}");
@@ -1171,7 +1176,7 @@ static void HandleMessage(const std::string& json) {
                 // 仅展示页面，等级由 score 指令下发（等级值已改为按大闯关正确题数计算）
             } else if (page == "test") {
                 g.testLeft = 50; g.testCorrect = 0; g.testWrong = 0;
-                g.testStart = std::chrono::steady_clock::now(); g.testActive = true;
+                g.testActive = true; g.testTimingStarted = false; // 计时从第一次提交开始
                 // 进入测试时按当前等级锁定整场题型，题目与等级显示始终一致
                 g.testLevel = Lv(g.challengeCorrect);
                 g.testQ = MakeQuestion(g.testLevel);
@@ -1196,6 +1201,11 @@ static void HandleMessage(const std::string& json) {
             SaveHomeworkAs();
         } else if (name == "testSubmit") {
             if (!g.testActive) return;
+            // 计时从第一次提交开始：判分前先启动，确保最后一题也计入用时
+            if (!g.testTimingStarted) {
+                g.testStart = std::chrono::steady_clock::now();
+                g.testTimingStarted = true;
+            }
             double val = std::atof(ExtractStr(json, "answer").c_str());
             // 测试不再逐题加减积分，只统计正确/错误；得分在整场结束时一次性结算
             if (AnswerEqual(val, g.testQ.da)) { g.testCorrect++; Log("Ture!!!"); }
