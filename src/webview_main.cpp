@@ -661,8 +661,8 @@ static std::string BuildHomeworkDocx(int count, const std::string& types, int ma
                "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
                "<w:cols w:num=\"1\"/></w:sectPr>";
     } else {
-        // 无答案：文档以双栏题目区结束，不另起空页
-        doc += "<w:sectPr>"
+        // 无答案：题目区为最后一节，需 continuous 才能紧接标题同页（默认 nextPage 会强制换页）
+        doc += "<w:sectPr><w:type w:val=\"continuous\"/>"
                "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
                "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
                "<w:cols w:num=\"2\" w:space=\"425\"/></w:sectPr>";
