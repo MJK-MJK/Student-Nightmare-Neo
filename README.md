@@ -27,9 +27,13 @@
 
 ## 运行
 
-程序入口为主文件夹（项目根目录）中的 `Student-Nightmare.exe`，双击即可启动。所需的 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 与 exe 同目录；`ui/`、`resources/`、`logs/` 也位于主文件夹。
+**本仓库只包含源码，不含编译好的程序与运行库**（exe、DLL 均不入库）。有两种方式获得可运行程序：
 
-- `web-dist/` 是完整分发包，结构与主文件夹相同（根目录 exe + `resources/`、`ui/`、`logs/`），可直接整体拷贝分发。
+1. **从源码构建**：按下方"从源码构建"用 MinGW64 编译，并把 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 与 `ui/`、`resources/`、`logs/` 放到 exe 同目录。
+2. **使用分发包**：`web-dist/` 是完整分发包（exe + 全部依赖与资源），可直接整体拷贝分发——该目录按约定不入库，请从构建产物或发布页获取。
+
+程序入口为 `Student-Nightmare.exe`，双击即可启动；`ui/`、`resources/`、`logs/` 位于同目录。
+
 - **依赖**：需要系统已安装 **Microsoft Edge WebView2 Runtime**（Win10/11 通常自带；若无，需从微软官网安装 Evergreen Runtime）。
 - 打开网页、帮助文档和鸣谢视频使用系统 Shell 关联程序，不会弹出临时命令行窗口。
 
@@ -70,10 +74,6 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 .
 ├── README.md                      # 项目说明
 ├── LICENSE.txt                    # GPL-3.0 许可证
-├── Student-Nightmare.exe          # 唯一启动项（WebView 版），位于主文件夹
-├── WebView2Loader.dll             # WebView2 动态加载库
-├── libgcc_s_seh-1.dll             # MinGW 运行库
-├── libstdc++-6.dll                # MinGW 运行库
 ├── src/
 │   └── webview_main.cpp           # C++ 宿主：全部业务逻辑 + WebView2 消息桥
 ├── ui/                            # 界面层：index.html / style.css / app.js（纯视图）
@@ -84,7 +84,10 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 ├── media/                         # 视频制作工程与素材（AxR-Daydream.m4a、*.miora）
 ├── logs/log.txt                   # 运行日志（每次启动覆盖，含调试输出与彩蛋，自动生成）
 ├── .build/                        # 构建与调试产物（不入库）
-└── web-dist/                      # 完整分发包（根目录 exe + resources/ + ui/ + logs/）
+└── web-dist/                      # 完整分发包（exe + 依赖 + 资源，不入库）
+
+# 以下为编译/运行产物，均不入库：
+#   Student-Nightmare.exe、WebView2Loader.dll、libgcc_s_seh-1.dll、libstdc++-6.dll
 ```
 
 ## 已知问题与限制
