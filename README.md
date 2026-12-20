@@ -35,7 +35,7 @@
 
 **个性化**：可切换 dark / light / green / blue 多套主题；选择 auto 时跟随系统明暗主题（读取 Windows 的 `AppsUseLightTheme` 注册表项），且在程序运行时切换系统主题会实时同步（监听 `WM_SETTINGCHANGE` 广播）。主页主题按钮只在 auto → light → dark 间循环，green / blue 在设置页选择。
 
-**其他**：设置中的"更新"会打开项目 GitHub Releases 页面；"帮助"在软件界面内直接渲染 `resources/Help.md`（Markdown）；"鸣谢"播放 `Thanks.mp4`；"关于"显示版本信息。
+**其他**：设置中的"更新"会打开项目 GitHub Releases 页面；"帮助"在软件界面内直接渲染 `resources/Help.md`（Markdown）；"鸣谢"在应用窗口内全窗口播放 `Thanks.mp4`（点击画面或按 Esc 退出并停止播放）；"关于"显示版本信息。
 
 ## 运行
 
@@ -47,7 +47,7 @@
 程序入口为 `Student-Nightmare-Neo.exe`，双击即可启动；`ui/`、`resources/`、`logs/` 位于同目录。
 
 - **依赖**：需要系统已安装 **Microsoft Edge WebView2 Runtime**（Win10/11 通常自带；若无，需从微软官网安装 Evergreen Runtime）。
-- 打开项目仓库链接和鸣谢视频使用系统 Shell 关联程序，不会弹出临时命令行窗口；帮助文档在软件内直接渲染。
+- 打开项目仓库链接使用系统 Shell 关联程序，不会弹出临时命令行窗口；帮助文档在软件内直接渲染；鸣谢视频通过 WebView2 虚拟 host 映射（`http://snn.local/`）在应用窗口内全窗口播放，不依赖外部播放器。
 
 ## 架构
 

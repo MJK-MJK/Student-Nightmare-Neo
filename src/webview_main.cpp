@@ -1201,6 +1201,10 @@ static void HandleMessage(const std::string& json) {
                 if (md.empty()) md = "# 帮助\n\n未能读取帮助文档，请确认 resources/Help.md 存在。";
                 Log("下发帮助文档 Help.md，字节数 " + std::to_string(md.size()));
                 Render("{\"cmd\":\"help\",\"md\":\"" + JsonEscape(md) + "\"}");
+            } else if (page == "thanks") {
+                // 鸣谢视频通过虚拟 host http://snn.local/Thanks.mp4 在前端全窗口播放，
+                // 播放与退出均为界面行为，C++ 仅记录以便验证。
+                Log("鸣谢：进入全窗口播放页");
             }
         } else if (name == "challengeNext") {
             g.challenge = MakeQuestion(Lv(g.challengeCorrect));
@@ -1257,7 +1261,7 @@ static void HandleMessage(const std::string& json) {
         } else if (name == "open") {
             std::string target = ExtractStr(json, "target");
             if (target == "help") Log("收到旧版 open help 请求，忽略（帮助已在软件内渲染）");
-            else if (target == "thanks") OpenWithShell(DataDir("resources") + "/Thanks.mp4");
+            else if (target == "thanks") Log("收到旧版 open thanks 请求，忽略（鸣谢已在软件内全窗口播放）");
             else if (target == "update")
                 OpenWithShell("https://github.com/MJK-MJK/Student-Nightmare-Neo/releases");
             else if (target == "author")
@@ -1317,6 +1321,16 @@ public:
             settings->put_IsWebMessageEnabled(TRUE);
             settings->put_IsScriptEnabled(TRUE);
             settings->Release();
+        }
+        // 把 resources 目录映射为虚拟 host，使内联 HTML（about:blank origin）
+        // 能通过 http://snn.local/Thanks.mp4 播放本地鸣谢视频。
+        ICoreWebView2_3* wv3 = nullptr;
+        if (SUCCEEDED(g_webview->QueryInterface(IID_ICoreWebView2_3, (void**)&wv3)) && wv3) {
+            std::wstring resDir = Utf8ToWide(DataDir("resources"));
+            HRESULT hrmap = wv3->SetVirtualHostNameToFolderMapping(
+                L"snn.local", resDir.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+            Log("虚拟host映射 hr=" + std::to_string(hrmap) + " dir=" + DataDir("resources"));
+            wv3->Release();
         }
         HRESULT hrm = g_webview->add_WebMessageReceived(new MsgHandler(), nullptr);
         Log("add_WebMessageReceived hr=" + std::to_string(hrm));

@@ -30,11 +30,23 @@
     }
 
     // ---------- 页面切换（界面行为，逻辑由 C++ 触发） ----------
+    function stopThanks() {
+        var v = $('thanks-video');
+        if (v) { try { v.pause(); v.currentTime = 0; } catch (e) {} }
+    }
     function go(page) {
+        var prev = window.__currentPage;
         window.__currentPage = page;
         document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
         var el = $('page-' + page);
         if (el) el.classList.add('active');
+        // 鸣谢页：进入则从头全窗口播放，离开则停止播放
+        if (page === 'thanks') {
+            var v = $('thanks-video');
+            if (v) { try { v.currentTime = 0; var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} }
+        } else if (prev === 'thanks') {
+            stopThanks();
+        }
     }
 
     // ---------- 轻量 Markdown 渲染（纯界面，无外部依赖） ----------
@@ -365,16 +377,22 @@
             else if (k === 'personalize') action('page', { page: 'personalize' });
             else if (k === 'update') action('open', { target: 'update' });
             else if (k === 'help') action('page', { page: 'help' });
-            else if (k === 'thanks') action('open', { target: 'thanks' });
+            else if (k === 'thanks') action('page', { page: 'thanks' });
         });
+    });
+
+    // ---------- 鸣谢：点击画面任意位置停止播放并返回设置页 ----------
+    var thanksStage = $('thanks-stage');
+    if (thanksStage) thanksStage.addEventListener('click', function () {
+        action('page', { page: 'settings' });
     });
 
     // ---------- 全局 Esc 返回 ----------
     document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
-        // 设置子页（关于/个性化/帮助）Esc 返回设置页，其余返回主页
+        // 设置子页（关于/个性化/帮助/鸣谢）Esc 返回设置页，其余返回主页
         var p = window.__currentPage;
-        var target = (p === 'about' || p === 'personalize' || p === 'help') ? 'settings' : 'home';
+        var target = (p === 'about' || p === 'personalize' || p === 'help' || p === 'thanks') ? 'settings' : 'home';
         action('page', { page: target });
     });
 
