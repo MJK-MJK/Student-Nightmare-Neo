@@ -1121,6 +1121,21 @@ static int ExtractInt(const std::string& json, const std::string& key, int def) 
     return (int)(neg ? -v : v);
 }
 
+// 测试得分：不逐题累加，整场结束后按「正确题数 + 实际用时」一次性结算并取整。
+// 权重设计：正确数是主导因素（每题基础 5 分，沿用原单题分值，保证分数量级不变）；
+// 用时只做加成——6 分钟（50 题的正常速度）内完成最多 +50%，超过 6 分钟不加成但也不倒扣。
+// 加成与正确数相乘，避免「乱答但快」刷分超过「全对但慢」；全错得 0 分。
+//   speed  = clamp((360 - usedSec) / 360, 0, 1)
+//   earned = round(correct * 5 * (1 + 0.5 * speed))
+static int64_t TestScore(int correct, double usedSec) {
+    if (correct <= 0) return 0;
+    const double kRefSec = 360.0; // 50 题约 6 分钟
+    double speed = (kRefSec - usedSec) / kRefSec;
+    if (speed < 0.0) speed = 0.0;
+    if (speed > 1.0) speed = 1.0;
+    return (int64_t)std::llround((double)correct * 5.0 * (1.0 + 0.5 * speed));
+}
+
 // 判分：答对 +5 / 答错 -8（原程序规则）
 static void Judge(const Question& q, const std::string& answer, const std::string& zone) {
     double val = std::atof(answer.c_str());
@@ -1184,20 +1199,27 @@ static void HandleMessage(const std::string& json) {
         } else if (name == "testSubmit") {
             if (!g.testActive) return;
             double val = std::atof(ExtractStr(json, "answer").c_str());
-            if (AnswerEqual(val, g.testQ.da)) { g.testCorrect++; g.score += 5; Log("Ture!!!"); }
-            else { g.testWrong++; g.score -= 8; Log("False!!!"); }
+            // 测试不再逐题加减积分，只统计正确/错误；得分在整场结束时一次性结算
+            if (AnswerEqual(val, g.testQ.da)) { g.testCorrect++; Log("Ture!!!"); }
+            else { g.testWrong++; Log("False!!!"); }
             g.testLeft--;
-            RenderScore();
             if (g.testLeft > 0) {
                 // 保留反馈约 250ms，再出下一题
                 if (g_hwnd) SetTimer(g_hwnd, 4, 250, nullptr);
             } else {
                 g.testActive = false;
-                int mins = (int)std::difftime(std::time(nullptr), g.testStart) / 60;
+                double usedSec = std::difftime(std::time(nullptr), g.testStart);
+                int64_t earned = TestScore(g.testCorrect, usedSec);
+                g.score += earned; // 结算得分加入积分
+                RenderScore();     // 立即落盘并更新积分显示
+                int mins = (int)(usedSec / 60);
                 if (mins < 1) mins = 1;
+                Log("测试结算：正确 " + std::to_string(g.testCorrect) + " 题，用时 " +
+                    std::to_string((int)usedSec) + " 秒，得分 +" + std::to_string(earned));
                 Render("{\"cmd\":\"testResult\",\"correct\":" + std::to_string(g.testCorrect) +
                     ",\"wrong\":" + std::to_string(g.testWrong) +
-                    ",\"time\":\"" + std::to_string(mins) + " 分钟\"}");
+                    ",\"time\":\"" + std::to_string(mins) + " 分钟\"" +
+                    ",\"earned\":" + std::to_string(earned) + "}");
             }
         } else if (name == "smart") {
             SmartRun(ExtractStr(json, "input"));

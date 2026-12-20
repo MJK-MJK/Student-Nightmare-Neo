@@ -92,6 +92,7 @@
                 if ($('res-correct')) $('res-correct').textContent = m.correct;
                 if ($('res-wrong')) $('res-wrong').textContent = m.wrong;
                 if ($('res-time')) $('res-time').textContent = m.time;
+                if ($('res-earned')) $('res-earned').textContent = '+' + m.earned;
                 if ($('test-box')) $('test-box').classList.add('hidden');
                 if ($('test-result')) $('test-result').classList.remove('hidden');
                 break;
