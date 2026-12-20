@@ -19,6 +19,9 @@
 #include <cctype>
 #include <ctime>
 #include <cstdint>
+#include <climits>
+#include <cmath>
+#include <numeric>
 
 namespace fs = std::filesystem;
 
@@ -198,12 +201,62 @@ static int SomeTime(int finally) {
 }
 
 struct Question {
-    int one = 0, two = 0, da = 0;
+    int one = 0, two = 0;
+    double da = 0;          // 答案用双精度，允许有限小数结果（如 1÷2=0.5）
     char symbol = '+';
 };
 
-// 出题逻辑：与原程序大闯关 / 测试 / 作业三处完全一致
-static Question MakeQuestion(const std::string& level) {
+// ---------- 题目可解性校验 ----------
+// 所有模块（大闯关 / 测试 / 作业）生成的题目都必须通过本校验：
+//   1. 除法的除数不能为 0；
+//   2. 除法结果必须是有限小数：分数化简后分母的质因数只能含 2 和 5，
+//      否则就是无限循环小数（如 1÷3）——判分无法精确比对，视为不可解；
+//   3. 减法结果不能为负；
+//   4. 运算结果与记录的答案一致。
+// 校验在出题后立即执行，不合格就重新生成，避免展示不可解的题。
+static bool IsFiniteDecimal(int numer, int denom) {
+    if (denom == 0) return false;
+    int g = std::gcd(std::abs(numer), std::abs(denom));
+    int d = std::abs(denom) / g;          // 约分后的分母
+    while (d % 2 == 0) d /= 2;            // 去掉所有质因子 2
+    while (d % 5 == 0) d /= 5;            // 去掉所有质因子 5
+    return d == 1;                        // 只剩 1 → 可表示为有限小数
+}
+static bool IsQuestionSolvable(const Question& q) {
+    if (q.symbol == '/') {
+        if (q.two == 0) return false;                        // 除数不能为 0
+        if (!IsFiniteDecimal(q.one, q.two)) return false;    // 不能是无限循环小数
+    }
+    if (q.symbol == '-' && q.one < q.two) return false;      // 结果不出现负数
+
+    double expect = 0;
+    if      (q.symbol == '+') expect = (double)q.one + q.two;
+    else if (q.symbol == '-') expect = (double)q.one - q.two;
+    else if (q.symbol == '*') expect = (double)q.one * q.two;
+    else if (q.symbol == '/') expect = (double)q.one / q.two;
+    else return false;                                       // 未知运算符
+
+    return std::fabs(expect - q.da) < 1e-6;                  // 答案须与操作数一致
+}
+// 浮点答案比对（容差），供判分使用
+static bool AnswerEqual(double a, double b) { return std::fabs(a - b) < 1e-6; }
+// 数字格式化：整数不带小数点，小数去掉末尾多余的 0
+static std::string FormatNumber(double v) {
+    if (std::fabs(v - std::round(v)) < 1e-9) return std::to_string((long long)std::round(v));
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.10g", v);
+    return buf;
+}
+
+// 兜底题：保证一定可解（1 + 1 = 2），用于极端情况下重试全部失败时
+static Question SafeQuestion() {
+    Question q;
+    q.symbol = '+'; q.one = 1; q.two = 1; q.da = 2;
+    return q;
+}
+
+// 原始出题逻辑：与原程序大闯关 / 测试 / 作业三处一致（不含校验）
+static Question MakeQuestionRaw(const std::string& level) {
     Question q;
     if (level == "Lv1") {
         q.one = SomeTime(50);
@@ -238,11 +291,21 @@ static Question MakeQuestion(const std::string& level) {
         } else {
             q.symbol = '/'; q.two = SomeTime(50); q.one = q.two * SomeTime(15);
             if (q.two == 0) q.two = 1;
-            q.da = q.one / q.two;
+            q.da = (double)q.one / q.two;
         }
     }
     return q;
 }
+// 出题入口：生成后统一做可解性校验，不合格重出，杜绝除数为 0 / 无限循环小数
+static Question MakeQuestion(const std::string& level) {
+    for (int i = 0; i < 32; ++i) {
+        Question q = MakeQuestionRaw(level);
+        if (IsQuestionSolvable(q)) return q;
+    }
+    Log("警告：大闯关/测试题目连续 32 次未通过可解性校验，使用兜底题");
+    return SafeQuestion();
+}
+
 static std::string SymbolText(char s) {
     if (s == '+') return "+";
     if (s == '-') return "−";
@@ -256,7 +319,7 @@ static std::string QuestionText(const Question& q) {
 
 // 作业专用出题：按指定题型与数据范围生成，操作数落在 [1, max]
 // types 为包含 '+' '-' '*' '/' 的字符串；范围与题型由前端选项卡传入
-static Question MakeHomeworkQuestion(const std::string& types, int max) {
+static Question MakeHomeworkQuestionRaw(const std::string& types, int max) {
     Question q;
     std::string ops;
     for (char c : std::string("+-*/")) {
@@ -280,14 +343,26 @@ static Question MakeHomeworkQuestion(const std::string& types, int max) {
         // 乘法限制操作数规模，避免结果过大（int 内安全）
         if (m > 1000) { a = 1 + rand() % 1000; b = 1 + rand() % 1000; }
         q.one = a; q.two = b; q.da = a * b;
-    } else { // 除法：保证整除，且被除数不超过数据范围
-        q.two = b;
-        int maxQuot = m / std::max(1, b);
-        if (maxQuot < 1) maxQuot = 1;
-        q.da = 1 + rand() % maxQuot;
-        q.one = q.two * q.da;
+    } else { // 除法：除数取只含质因子 2、5 的数，结果必为有限小数（含整除）
+        static const int denCandidates[] = { 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 80, 100 };
+        std::vector<int> dens;
+        for (int d : denCandidates) if (d <= m) dens.push_back(d);
+        if (dens.empty()) dens.push_back(1); // 范围过小时退化为除数 1
+        q.two = dens[(size_t)(rand() % (int)dens.size())];
+        q.one = 1 + rand() % m;              // 被除数落在数据范围内
+        q.da = (double)q.one / q.two;        // 有限小数，校验必过
     }
     return q;
+}
+
+// 作业出题入口：与闯关/测试共用同一套可解性校验
+static Question MakeHomeworkQuestion(const std::string& types, int max) {
+    for (int i = 0; i < 32; ++i) {
+        Question q = MakeHomeworkQuestionRaw(types, max);
+        if (IsQuestionSolvable(q)) return q;
+    }
+    Log("警告：作业题目连续 32 次未通过可解性校验，使用兜底题");
+    return SafeQuestion();
 }
 
 // ---------- 游戏状态 ----------
@@ -674,15 +749,15 @@ static int ExtractInt(const std::string& json, const std::string& key, int def) 
 
 // 判分：答对 +5 / 答错 -8（原程序规则）
 static void Judge(const Question& q, const std::string& answer, const std::string& zone) {
-    int val = std::atoi(answer.c_str());
-    if (val == q.da) {
+    double val = std::atof(answer.c_str());
+    if (AnswerEqual(val, q.da)) {
         g.score += 5;
         Log("Ture!!!");
         RenderFeedback(zone, true, "✓ 正确！+5 分");
     } else {
         g.score -= 8;
         Log("False!!!");
-        RenderFeedback(zone, false, "✗ 错误，正确答案 " + std::to_string(q.da) + "，-8 分");
+        RenderFeedback(zone, false, "✗ 错误，正确答案 " + FormatNumber(q.da) + "，-8 分");
     }
     RenderScore();
 }
@@ -727,8 +802,8 @@ static void HandleMessage(const std::string& json) {
                              ExtractInt(json, "max", 50));
         } else if (name == "testSubmit") {
             if (!g.testActive) return;
-            int val = std::atoi(ExtractStr(json, "answer").c_str());
-            if (val == g.testQ.da) { g.testCorrect++; g.score += 5; Log("Ture!!!"); }
+            double val = std::atof(ExtractStr(json, "answer").c_str());
+            if (AnswerEqual(val, g.testQ.da)) { g.testCorrect++; g.score += 5; Log("Ture!!!"); }
             else { g.testWrong++; g.score -= 8; Log("False!!!"); }
             g.testLeft--;
             RenderScore();
