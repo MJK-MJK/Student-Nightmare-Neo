@@ -1195,6 +1195,12 @@ static void HandleMessage(const std::string& json) {
                 RenderTestQuestion();
                 RenderTestTimer();
                 if (g_hwnd) SetTimer(g_hwnd, 5, 100, nullptr); // 做题页每 100ms 刷新用时
+            } else if (page == "help") {
+                // 在软件界面内渲染 Markdown 帮助文档（纯界面行为，不触碰业务逻辑）
+                std::string md = ReadTextFile(DataDir("resources") + "/Help.md");
+                if (md.empty()) md = "# 帮助\n\n未能读取帮助文档，请确认 resources/Help.md 存在。";
+                Log("下发帮助文档 Help.md，字节数 " + std::to_string(md.size()));
+                Render("{\"cmd\":\"help\",\"md\":\"" + JsonEscape(md) + "\"}");
             }
         } else if (name == "challengeNext") {
             g.challenge = MakeQuestion(Lv(g.challengeCorrect));
@@ -1250,7 +1256,7 @@ static void HandleMessage(const std::string& json) {
             Log("主题切换: " + ExtractStr(json, "theme"));
         } else if (name == "open") {
             std::string target = ExtractStr(json, "target");
-            if (target == "help") OpenWithShell(DataDir("resources") + "/Helps.docx");
+            if (target == "help") Log("收到旧版 open help 请求，忽略（帮助已在软件内渲染）");
             else if (target == "thanks") OpenWithShell(DataDir("resources") + "/Thanks.mp4");
             else if (target == "update")
                 OpenWithShell("https://github.com/MJK-MJK/Student-Nightmare-Neo");

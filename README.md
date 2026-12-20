@@ -35,7 +35,7 @@
 
 **个性化**：可切换 dark / light / green / blue 多套主题；选择 auto 时跟随系统明暗主题（读取 Windows 的 `AppsUseLightTheme` 注册表项），且在程序运行时切换系统主题会实时同步（监听 `WM_SETTINGCHANGE` 广播）。主页主题按钮只在 auto → light → dark 间循环，green / blue 在设置页选择。
 
-**其他**：设置中的"更新"会打开作者官网；"帮助"打开 `Helps.docx`；"鸣谢"播放 `Thanks.mp4`；"关于"显示版本信息。
+**其他**：设置中的"更新"会打开项目 GitHub 仓库；"帮助"在软件界面内直接渲染 `resources/Help.md`（Markdown）；"鸣谢"播放 `Thanks.mp4`；"关于"显示版本信息。
 
 ## 运行
 
@@ -47,7 +47,7 @@
 程序入口为 `Student-Nightmare-Neo.exe`，双击即可启动；`ui/`、`resources/`、`logs/` 位于同目录。
 
 - **依赖**：需要系统已安装 **Microsoft Edge WebView2 Runtime**（Win10/11 通常自带；若无，需从微软官网安装 Evergreen Runtime）。
-- 打开网页、帮助文档和鸣谢视频使用系统 Shell 关联程序，不会弹出临时命令行窗口。
+- 打开项目仓库链接和鸣谢视频使用系统 Shell 关联程序，不会弹出临时命令行窗口；帮助文档在软件内直接渲染。
 
 ## 架构
 
@@ -95,7 +95,7 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 ├── ui/                            # 界面层：index.html / style.css / app.js（纯视图）
 ├── resources/
 │   ├── app.ico                    # 品牌图标 SNn（n 斜体，高度为 N 的黄金分割比）
-│   ├── Helps.docx                 # 帮助文档
+│   ├── Help.md                    # 帮助文档（Markdown，软件内渲染）
 │   ├── HomeWork.docx              # 预览用 Word 作业（教辅排版，答案可选，每次生成覆盖；另存为时复制到用户选路径）
 │   └── Thanks.mp4                 # 鸣谢视频
 ├── media/                         # 视频制作工程与素材（AxR-Daydream.m4a、*.miora）
@@ -113,11 +113,11 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 - 程序仅支持 Windows，且依赖 WebView2 Runtime。
 - "游戏"模块尚未实现，属于开发中的占位功能。
 - 中文输入在部分输入法下可能异常，建议在"人工智能"模块使用英文输入法。
-- 完全离线，官网与更新链接指向 GitHub Pages，部分地区可能无法访问。
+- 完全离线，更新链接指向 GitHub 仓库，部分地区可能无法访问。
 
 ## 作者与许可
 
 - 作者：Francis442024
-- 官网：<https://francis442024.github.io/Francis_442024.github.io/>
-- 邮箱：Francis.442024@gmail.com
+- 联系邮箱：edae5662@agent.qq.com
+- 项目仓库：<https://github.com/MJK-MJK/Student-Nightmare-Neo>
 - 许可证：[GPL-3.0](LICENSE.txt)（详见 `LICENSE.txt`）

@@ -37,6 +37,83 @@
         if (el) el.classList.add('active');
     }
 
+    // ---------- 轻量 Markdown 渲染（纯界面，无外部依赖） ----------
+    // 把 C++ 下发的 Markdown 文本转成 HTML，支持标题/粗体/斜体/行内代码/
+    // 链接/引用/列表/表格/水平线/段落。先做 HTML 转义避免注入。
+    function mdToHtml(md) {
+        function esc(s) {
+            return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        function inline(s) {
+            s = esc(s);
+            // 自动链接 <https://...>
+            s = s.replace(/&lt;(https?:\/\/[^&]+)&gt;/g, function (_, u) {
+                return '<a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>';
+            });
+            // 标准链接 [text](url)
+            s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, function (_, t, u) {
+                return '<a href="' + u + '" target="_blank" rel="noopener">' + t + '</a>';
+            });
+            // 行内代码
+            s = s.replace(/`([^`]+)`/g, function (_, c) { return '<code>' + c + '</code>'; });
+            // 粗体 / 斜体
+            s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+            s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+            return s;
+        }
+        var lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+        var out = [], i = 0;
+        function isTableSep(l) { return /^\s*\|?[\s:\-|]+\|?\s*$/.test(l) && l.indexOf('-') >= 0; }
+        function cells(l) {
+            var a = l.split('|');
+            return a.slice(1, a.length - 1).map(function (x) { return x.trim(); });
+        }
+        while (i < lines.length) {
+            var line = lines[i];
+            if (/^\s*$/.test(line)) { i++; continue; }
+            var h = line.match(/^(#{1,6})\s+(.*)$/);
+            if (h) { var n = h[1].length; out.push('<h' + n + '>' + inline(h[2]) + '</h' + n + '>'); i++; continue; }
+            if (/^\s*---+\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+            if (/^\s*\|/.test(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+                var head = cells(line); i += 2;
+                var rows = [];
+                while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(cells(lines[i])); i++; }
+                var t = '<table><thead><tr>';
+                head.forEach(function (x) { t += '<th>' + inline(x) + '</th>'; });
+                t += '</tr></thead><tbody>';
+                rows.forEach(function (r) {
+                    t += '<tr>'; r.forEach(function (c) { t += '<td>' + inline(c) + '</td>'; }); t += '</tr>';
+                });
+                t += '</tbody></table>';
+                out.push(t); continue;
+            }
+            if (/^\s*>\s?/.test(line)) {
+                var q = [];
+                while (i < lines.length && /^\s*>\s?/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, '')); i++; }
+                out.push('<blockquote>' + inline(q.join(' ')) + '</blockquote>'); continue;
+            }
+            if (/^\s*[-*]\s+/.test(line)) {
+                var ul = [];
+                while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { ul.push(lines[i].replace(/^\s*[-*]\s+/, '')); i++; }
+                out.push('<ul>' + ul.map(function (x) { return '<li>' + inline(x) + '</li>'; }).join('') + '</ul>'); continue;
+            }
+            if (/^\s*\d+\.\s+/.test(line)) {
+                var ol = [];
+                while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { ol.push(lines[i].replace(/^\s*\d+\.\s+/, '')); i++; }
+                out.push('<ol>' + ol.map(function (x) { return '<li>' + inline(x) + '</li>'; }).join('') + '</ol>'); continue;
+            }
+            var para = [line]; i++;
+            while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^#{1,6}\s/.test(lines[i]) &&
+                   !/^\s*---+\s*$/.test(lines[i]) && !/^\s*\|/.test(lines[i]) &&
+                   !/^\s*>\s?/.test(lines[i]) && !/^\s*[-*]\s+/.test(lines[i]) && !/^\s*\d+\.\s+/.test(lines[i])) {
+                para.push(lines[i]); i++;
+            }
+            out.push('<p>' + inline(para.join(' ')) + '</p>');
+        }
+        return out.join('\n');
+    }
+
     // ---------- 接收 C++ 渲染指令 ----------
     window.__render = function (m) {
         if (!m || !m.cmd) return;
@@ -108,6 +185,9 @@
                 break;
             case 'hwPreview':
                 renderHomeworkPreview(m);
+                break;
+            case 'help':
+                if ($('help-body')) $('help-body').innerHTML = mdToHtml(m.md);
                 break;
         }
     };
@@ -284,7 +364,7 @@
             if (k === 'about') action('page', { page: 'about' });
             else if (k === 'personalize') action('page', { page: 'personalize' });
             else if (k === 'update') action('open', { target: 'update' });
-            else if (k === 'help') action('open', { target: 'help' });
+            else if (k === 'help') action('page', { page: 'help' });
             else if (k === 'thanks') action('open', { target: 'thanks' });
         });
     });
@@ -292,9 +372,9 @@
     // ---------- 全局 Esc 返回 ----------
     document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
-        // 设置子页（关于/个性化）Esc 返回设置页，其余返回主页
+        // 设置子页（关于/个性化/帮助）Esc 返回设置页，其余返回主页
         var p = window.__currentPage;
-        var target = (p === 'about' || p === 'personalize') ? 'settings' : 'home';
+        var target = (p === 'about' || p === 'personalize' || p === 'help') ? 'settings' : 'home';
         action('page', { page: target });
     });
 
