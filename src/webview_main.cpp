@@ -265,10 +265,25 @@ static std::string FormatNumber(double v) {
     return buf;
 }
 
-// 兜底题：保证一定可解（1 + 1 = 2），用于极端情况下重试全部失败时
-static Question SafeQuestion() {
+// 等级允许的题型集合，与 LevelName 一一对应：
+//   Lv1 加法 → +；Lv2 加减法 → + -；Lv3/Lv4/Lv5 四则混合/进阶/大师 → + - * /
+// 大闯关与测试出题只允许使用本集合内的运算符，杜绝越级题型。
+static std::string LevelOperators(const std::string& level) {
+    if (level == "Lv1") return "+";
+    if (level == "Lv2") return "+-";
+    return "+-*/";
+}
+
+// 兜底题：保证一定可解，且题型与当前等级一致（避免极端情况下冒出与等级不符的题）
+static Question SafeQuestion(const std::string& level) {
     Question q;
-    q.symbol = '+'; q.one = 1; q.two = 1; q.da = 2;
+    if (level == "Lv1") {
+        q.symbol = '+'; q.one = 2; q.two = 3; q.da = 5;
+    } else if (level == "Lv2") {
+        q.symbol = '-'; q.one = 3; q.two = 2; q.da = 1;
+    } else {
+        q.symbol = '*'; q.one = 2; q.two = 3; q.da = 6;
+    }
     return q;
 }
 
@@ -313,14 +328,17 @@ static Question MakeQuestionRaw(const std::string& level) {
     }
     return q;
 }
-// 出题入口：生成后统一做可解性校验，不合格重出，杜绝除数为 0 / 无限循环小数
+// 出题入口：生成后统一做「题型符合等级」+「可解性」双重校验，不合格重出。
+// 题型由 LevelOperators(level) 限定，确保高等级不会混进低等级题型、低等级不会越级出高等级题型。
 static Question MakeQuestion(const std::string& level) {
+    const std::string allowed = LevelOperators(level);  // 该等级允许的运算符集合
     for (int i = 0; i < 32; ++i) {
         Question q = MakeQuestionRaw(level);
+        if (allowed.find(q.symbol) == std::string::npos) continue;  // 题型越级，重出
         if (IsQuestionSolvable(q)) return q;
     }
-    Log("警告：大闯关/测试题目连续 32 次未通过可解性校验，使用兜底题");
-    return SafeQuestion();
+    Log("警告：大闯关/测试题目连续 32 次未通过题型/可解性校验，使用兜底题");
+    return SafeQuestion(level);
 }
 
 static std::string SymbolText(char s) {
@@ -391,7 +409,9 @@ static Question MakeHomeworkQuestion(const std::string& types, int max, bool exa
         if (IsQuestionSolvable(q)) return q;
     }
     Log("警告：作业题目连续 32 次未通过可解性校验，使用兜底题");
-    return SafeQuestion();
+    Question q; // 作业题型由用户自选，与等级无关，兜底沿用固定加法
+    q.symbol = '+'; q.one = 1; q.two = 1; q.da = 2;
+    return q;
 }
 
 // ---------- 游戏状态 ----------
@@ -403,6 +423,7 @@ struct GameState {
     // 测试
     int testLeft = 0, testCorrect = 0, testWrong = 0;
     std::time_t testStart = 0;
+    std::string testLevel = "Lv1"; // 进入测试时锁定的等级，整场出题与等级显示都以它为准
     Question testQ;
     bool testActive = false;
 };
@@ -1020,7 +1041,7 @@ static void RenderFeedback(const std::string& zone, bool ok, const std::string& 
 }
 static void RenderTestQuestion() {
     Render("{\"cmd\":\"testQuestion\",\"left\":" + std::to_string(g.testLeft) +
-        ",\"level\":\"" + Lv(g.challengeCorrect) + "\",\"question\":\"" +
+        ",\"level\":\"" + g.testLevel + "\",\"question\":\"" +
         JsonEscape(QuestionText(g.testQ)) + "\"}");
     RenderScore();
 }
@@ -1140,7 +1161,9 @@ static void HandleMessage(const std::string& json) {
             } else if (page == "test") {
                 g.testLeft = 50; g.testCorrect = 0; g.testWrong = 0;
                 g.testStart = std::time(nullptr); g.testActive = true;
-                g.testQ = MakeQuestion(Lv(g.challengeCorrect));
+                // 进入测试时按当前等级锁定整场题型，题目与等级显示始终一致
+                g.testLevel = Lv(g.challengeCorrect);
+                g.testQ = MakeQuestion(g.testLevel);
                 RenderTestQuestion();
             }
         } else if (name == "challengeNext") {
@@ -1292,7 +1315,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_TIMER && w == 4) {
         KillTimer(h, 4);
         if (g.testActive && g.currentPage == "test") {
-            g.testQ = MakeQuestion(Lv(g.challengeCorrect));
+            g.testQ = MakeQuestion(g.testLevel);
             RenderTestQuestion();
         }
         return 0;
