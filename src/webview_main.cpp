@@ -192,29 +192,14 @@ static void LevelProgress(int64_t correct, int& percent, std::string& tip) {
           " 还差 " + std::to_string(hi - correct) + " 题";
 }
 
-// 原题随机函数 someTime()：按系统时间 + 随机数生成 0..finally-1 的数
+// 随机函数 someTime()：生成 0..finally-1 的数。
+// 原实现把系统时间各字段相乘（wDay*wHour*wYear*wMinute*wMilliseconds 必然超出 int），
+// 溢出成负数后会进入重试循环；而循环内从不重新取时间、跳出条件 get>0 永远为假，
+// 导致出题时永久卡死。入口已用 srand(time(nullptr)) 按时间播种，这里直接用 rand()
+// 取模，保留「按时间 + 随机取值」语义，同时杜绝整数溢出与死循环。
 static int SomeTime(int finally) {
-    SYSTEMTIME time;
-    GetLocalTime(&time);
-    int get = time.wDay * time.wHour * time.wYear * time.wMinute * time.wMilliseconds;
-    int got = rand() % 1000, got2 = rand() % 100;
-    get = (get + got) * got2;
-    if (finally == 114514) return get;
-    if (get > finally) {
-        while (get >= finally) get /= 10;
-    }
-    if (get <= 0) {
-        while (true) {
-            get = time.wDay * time.wHour * time.wYear * time.wMinute * time.wMilliseconds;
-            int r1 = rand() % 1000, r2 = rand() % 100;
-            get = (get + r1) * r2;
-            if (get > finally) {
-                while (get >= finally) get /= 10;
-            }
-            if (get > 0) break;
-        }
-    }
-    return get;
+    if (finally <= 1) return 0;
+    return rand() % finally;
 }
 
 struct Question {
