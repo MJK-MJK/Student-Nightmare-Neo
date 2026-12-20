@@ -140,7 +140,7 @@
     }
     $('ch-submit').addEventListener('click', submitChallenge);
     $('ch-input').addEventListener('keydown', function (e) {
-        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); submitChallenge(); }
+        if (e.key === 'Enter') { e.preventDefault(); submitChallenge(); }
     });
 
     // ---------- 做作业 ----------
@@ -153,7 +153,7 @@
     }
     $('test-submit').addEventListener('click', submitTest);
     $('test-input').addEventListener('keydown', function (e) {
-        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); submitTest(); }
+        if (e.key === 'Enter') { e.preventDefault(); submitTest(); }
     });
 
     // ---------- 人工智能（表达式计算器） ----------
@@ -163,7 +163,7 @@
     }
     $('smart-run').addEventListener('click', runSmart);
     $('smart-input').addEventListener('keydown', function (e) {
-        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); runSmart(); }
+        if (e.key === 'Enter') { e.preventDefault(); runSmart(); }
     });
 
     // ---------- 设置子页 ----------
