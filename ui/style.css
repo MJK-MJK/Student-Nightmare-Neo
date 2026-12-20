@@ -40,14 +40,16 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; }
+html, body { min-height: 100%; }
 body {
     font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
     color: var(--text);
+    /* 背景固定到视口：避免 body 高度盒与 canvas 各绘一次渐变、在边界处产生断层 */
     background:
         radial-gradient(900px 500px at 12% -5%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
         radial-gradient(800px 500px at 105% 10%, color-mix(in srgb, var(--accent2) 20%, transparent), transparent 55%),
         linear-gradient(160deg, var(--bg), var(--bg2));
+    background-attachment: fixed;
     min-height: 100vh;
     overflow-x: hidden;
     transition: background .5s ease, color .3s ease;
