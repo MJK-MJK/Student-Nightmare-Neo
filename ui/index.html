@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student-Nightmare · 学生练习</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app">
+    <!-- 启动页 -->
+    <section class="page active" id="page-home">
+        <header class="topbar">
+            <div class="brand">
+                <span class="brand-mark">SN</span>
+                <div>
+                    <h1>Student-Nightmare</h1>
+                    <p>数学口算练习 · 学生版</p>
+                </div>
+            </div>
+            <div class="topbar-actions">
+                <button class="icon-btn" id="btn-theme" title="切换主题">◐</button>
+                <button class="icon-btn" id="btn-settings" title="设置">⚙</button>
+            </div>
+        </header>
+
+        <div class="hero">
+            <div class="hero-badge">✦ 离线学习 · 快乐练习</div>
+            <h2>今天也要元气满满地练习！</h2>
+            <p>选择一个模式开始吧，答题可获得积分并解锁更高等级。</p>
+            <div class="score-chip">
+                <span class="score-label">当前积分</span>
+                <span class="score-value" id="home-score">0</span>
+                <span class="score-level" id="home-level">Lv1</span>
+            </div>
+        </div>
+
+        <div class="grid" id="home-grid">
+            <button class="card" data-go="challenge">
+                <span class="card-icon">🏆</span>
+                <span class="card-title">大闯关</span>
+                <span class="card-desc">连续答题，冲高分</span>
+            </button>
+            <button class="card" data-go="homework">
+                <span class="card-icon">📝</span>
+                <span class="card-title">做作业</span>
+                <span class="card-desc">生成 100 道练习题</span>
+            </button>
+            <button class="card" data-go="test">
+                <span class="card-icon">⏱️</span>
+                <span class="card-title">测试</span>
+                <span class="card-desc">50 题限时挑战</span>
+            </button>
+            <button class="card" data-go="smart">
+                <span class="card-icon">🧠</span>
+                <span class="card-title">人工智能</span>
+                <span class="card-desc">表达式计算器</span>
+            </button>
+            <button class="card" data-go="game">
+                <span class="card-icon">🎮</span>
+                <span class="card-title">游戏</span>
+                <span class="card-desc">敬请期待</span>
+            </button>
+            <button class="card" data-go="settings">
+                <span class="card-icon">⚙️</span>
+                <span class="card-title">设置</span>
+                <span class="card-desc">主题与关于</span>
+            </button>
+        </div>
+
+        <footer class="footer">
+            <span>该副本不是正版，内部测试版本</span>
+            <span>Made with ❤ by Francis442024</span>
+        </footer>
+    </section>
+
+    <!-- 大闯关 -->
+    <section class="page" id="page-challenge">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>🏆 大闯关</h2>
+            <div class="sub-score">积分 <b id="ch-score">0</b> · <span id="ch-level">Lv1</span></div>
+        </header>
+        <div class="center-stage">
+            <div class="quiz-box">
+                <div class="quiz-level" id="ch-levelbadge">Lv1 · 加法</div>
+                <div class="quiz-question" id="ch-question">—</div>
+                <input type="text" class="answer-input" id="ch-input" inputmode="numeric" placeholder="输入答案，按空格提交" autocomplete="off">
+                <div class="quiz-actions">
+                    <button class="btn primary" id="ch-submit">提交 (Space)</button>
+                    <button class="btn ghost" data-back>返回主页 (Esc)</button>
+                </div>
+                <div class="quiz-feedback" id="ch-feedback"></div>
+                <div class="quiz-hint">答对 +5 分 · 答错 -8 分</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 做作业 -->
+    <section class="page" id="page-homework">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>📝 做作业</h2>
+            <div class="sub-score">等级 <b id="hw-level">Lv1</b></div>
+        </header>
+        <div class="center-stage">
+            <div class="panel">
+                <div class="panel-icon">📄</div>
+                <h3>生成 100 道练习题</h3>
+                <p>根据你当前的等级自动生成口算题，并写入 <code>HomeWork.txt</code>，完成后用系统默认程序打开。</p>
+                <button class="btn primary large" id="hw-generate">生成作业并打开</button>
+                <div class="notice" id="hw-notice"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 测试 -->
+    <section class="page" id="page-test">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>⏱️ 测试</h2>
+            <div class="sub-score">等级 <b id="test-level">Lv1</b></div>
+        </header>
+        <div class="center-stage">
+            <div class="quiz-box" id="test-box">
+                <div class="quiz-top">
+                    <span class="quiz-level" id="test-remain">剩余 50 题</span>
+                    <span class="quiz-level" id="test-timer">用时 0 分</span>
+                </div>
+                <div class="quiz-question" id="test-question">—</div>
+                <input type="text" class="answer-input" id="test-input" inputmode="numeric" placeholder="输入答案，按空格提交" autocomplete="off">
+                <div class="quiz-actions">
+                    <button class="btn primary" id="test-submit">提交 (Space)</button>
+                    <button class="btn ghost" data-back>退出测试 (Esc)</button>
+                </div>
+                <div class="quiz-feedback" id="test-feedback"></div>
+            </div>
+            <div class="quiz-box result-box hidden" id="test-result">
+                <h3>测试结果</h3>
+                <div class="result-row"><span>正确</span><b id="res-correct">0</b></div>
+                <div class="result-row"><span>错误</span><b id="res-wrong">0</b></div>
+                <div class="result-row"><span>用时</span><b id="res-time">0 分钟</b></div>
+                <button class="btn primary" data-back>返回主页</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- 智能 -->
+    <section class="page" id="page-smart">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>🧠 人工智能</h2>
+            <div class="sub-score">输入 <b>Esc</b> 返回</div>
+        </header>
+        <div class="center-stage">
+            <div class="panel">
+                <div class="panel-icon">🧮</div>
+                <h3>四则运算表达式</h3>
+                <p>输入如 <code>12+8</code>、<code>30/5</code> 的表达式，按空格计算。这里还藏着一些小彩蛋。</p>
+                <input type="text" class="answer-input" id="smart-input" placeholder="例如：12+8" autocomplete="off">
+                <div class="quiz-actions">
+                    <button class="btn primary" id="smart-run">计算</button>
+                </div>
+                <div class="smart-result" id="smart-result"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 游戏 -->
+    <section class="page" id="page-game">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>🎮 游戏</h2>
+        </header>
+        <div class="center-stage">
+            <div class="panel">
+                <div class="panel-icon">🚧</div>
+                <h3>正在建设中</h3>
+                <p>这个模块还没有完成，敬请期待后续更新。</p>
+                <button class="btn primary" data-back>返回主页</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="page" id="page-settings">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>⚙️ 设置</h2>
+        </header>
+        <div class="center-stage">
+            <div class="settings-list">
+                <button class="setting-item" data-setting="about"><span>ℹ️</span> 关于 <b>›</b></button>
+                <button class="setting-item" data-setting="personalize"><span>🎨</span> 个性化 <b>›</b></button>
+                <button class="setting-item" data-setting="update"><span>⬆️</span> 更新 <b>›</b></button>
+                <button class="setting-item" data-setting="help"><span>❓</span> 帮助 <b>›</b></button>
+                <button class="setting-item" data-setting="thanks"><span>🙏</span> 鸣谢 <b>›</b></button>
+            </div>
+        </div>
+    </section>
+
+    <!-- 关于 -->
+    <section class="page" id="page-about">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>ℹ️ 关于</h2>
+        </header>
+        <div class="center-stage">
+            <div class="panel">
+                <div class="panel-icon">📌</div>
+                <h3>Student-Nightmare</h3>
+                <p>基于 WebView2 的学生数学口算练习程序，完全离线，界面使用 HTML/CSS/JS 构建。</p>
+                <div class="about-table">
+                    <div><span>版本</span><b id="about-version">WebView Edition</b></div>
+                    <div><span>作者</span><b>Francis442024</b></div>
+                    <div><span>许可证</span><b>GPL-3.0</b></div>
+                    <div><span>技术</span><b>WebView2 + C++</b></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 个性化 -->
+    <section class="page" id="page-personalize">
+        <header class="subbar">
+            <button class="back-btn" data-back>‹ 返回</button>
+            <h2>🎨 个性化</h2>
+        </header>
+        <div class="center-stage">
+            <div class="panel">
+                <h3>主题外观</h3>
+                <div class="theme-grid" id="theme-grid">
+                    <button class="theme-swatch" data-theme="auto"><span class="swatch" style="background:linear-gradient(135deg,#1f2430,#e8edf5)"></span>跟随系统</button>
+                    <button class="theme-swatch" data-theme="dark"><span class="swatch" style="background:#12151c"></span>深色</button>
+                    <button class="theme-swatch" data-theme="light"><span class="swatch" style="background:#f5f7fb"></span>浅色</button>
+                    <button class="theme-swatch" data-theme="green"><span class="swatch" style="background:#0e2a1f"></span>深绿</button>
+                    <button class="theme-swatch" data-theme="blue"><span class="swatch" style="background:#dbeafe"></span>浅蓝</button>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

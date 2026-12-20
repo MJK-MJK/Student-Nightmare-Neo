@@ -1,6 +1,11 @@
 # Student-Nightmare（学生噩梦）
 
-一款基于 SDL2 开发的 Windows 图形化**学生练习程序**，界面与交互均为中文。它面向学生提供数学口算练习：闯关模式、限时测试、自动生成作业，并通过积分和等级系统记录练习进度；同时提供主题个性化、表达式计算器等辅助功能。程序完全离线运行，不联网、不收集任何数据。
+一款 Windows 图形化**学生练习程序**，界面与交互均为中文。它面向学生提供数学口算练习：闯关模式、限时测试、自动生成作业，并通过积分和等级系统记录练习进度；同时提供主题个性化、表达式计算器等辅助功能。程序完全离线运行，不联网、不收集任何数据。
+
+项目提供两版界面，功能与业务逻辑完全一致：
+
+- **WebView 版（推荐）**：`Student-Nightmare-Web.exe`，界面由 HTML/CSS 构建、通过 WebView2 承载，视觉更现代。**所有功能逻辑（出题、判分、积分、等级、计算器、彩蛋、作业生成）仍由 C++ 实现**，Web 层只负责渲染与转发用户操作。
+- **SDL2 版（经典）**：`Student-Nightmare.exe`，基于 SDL2 + TTF 的传统界面。
 
 > 项目原名 `Student-NightmarePreview`，源码由 Francis442024 编写，以 GPL-3.0 协议开源。
 
@@ -13,7 +18,7 @@
 | **大闯关** | 根据当前积分动态出题，键盘输入数字、按空格提交。答对 +5 分，答错 -8 分，结果用绿/红边框反馈。 |
 | **做作业** | 按当前等级一次性生成 100 道算术题，写入当前目录的 `HomeWork.txt` 并尝试用系统默认程序打开。 |
 | **测试** | 限时完成 50 道题，结束后显示正确数、错误数和用时（分钟）。 |
-| **智能** | 简单的四则运算表达式计算器，同时内置几个文字彩蛋（输入 `Francis`、`Esc` 等）。 |
+| **人工智能** | 简单的四则运算表达式计算器，同时内置几个文字彩蛋（输入 `Francis`、`Esc` 等）。沿用原作者对该模块的称呼「人工智能」。 |
 | **游戏** | 占位模块，当前仅绘制一个方块后跳转到设置页，尚未实现完整玩法。 |
 | **设置** | 包含五个子页面：关于、个性化、更新、帮助、鸣谢。 |
 
@@ -22,6 +27,26 @@
 **个性化**：可选择 Dark / Light / DarkGreen / LightBlue 四种主题，并用滑块调整主界面按钮大小（50%–200%）与动画速度（50%–200%）。程序启动时会读取 Windows 的 `AppsUseLightTheme` 注册表项，自动匹配系统明暗主题。
 
 **其他**：设置中的"更新"会打开作者官网；"帮助"打开 `Helps.docx`；"鸣谢"播放 `Thanks.mp4`；"关于"显示 `Version Page.png`。
+
+## WebView 版说明
+
+WebView 版用 `webview_main.cpp`（C++ 宿主）承载 `ui/` 下的界面文件。界面层（`index.html` / `style.css` / `app.js`）采用卡片式布局、毛玻璃质感、渐变背景与明暗/绿/蓝多套主题，支持响应式显示；运行时由 C++ 将 CSS 与 JS 内联注入页面，避免本地文件路径与编码问题。
+
+**架构原则**：WebView 只是界面。出题、判分、积分增减、等级判定、表达式计算与文字彩蛋全部在 C++ 中完成；JS 仅把用户点击/输入以消息形式发给 C++，再接收 C++ 下发的渲染指令更新 DOM。两版共用同一套游戏规则。
+
+- **运行**：直接双击根目录的 `Student-Nightmare-Web.exe`（`WebView2Loader.dll` 与 `ui/` 已放在同目录），或进入 `web-dist/` 运行完整分发包。两处都包含全部运行依赖。
+- **依赖**：需要系统已安装 **Microsoft Edge WebView2 Runtime**（Win10/11 通常自带；若无，需从微软官网安装 Evergreen Runtime）。
+- **界面主题**：可跟随系统明暗，也可在右上角按钮或"设置 → 个性化"中切换 dark / light / green / blue。
+
+### 从源码构建 WebView 版
+
+```bash
+g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> webview_main.cpp \
+    -o Student-Nightmare-Web.exe \
+    -luser32 -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -ldwmapi
+```
+
+SDK 需包含 `WebView2.h`；运行时把 `WebView2Loader.dll` 与 `ui/` 目录放到 exe 同目录。宿主通过 `LoadLibrary` + `GetProcAddress` 动态加载 WebView2 Loader，因此不依赖 MSVC 的 `.lib`，可直接用 MinGW 编译。
 
 ## 日志
 
@@ -71,8 +96,10 @@ g++ -std=c++20 -O2 -mwindows -I<SDL2头文件目录> main.cpp \
 
 ```
 .
-├── main.cpp                       # 主程序：界面、事件循环与各功能模块
-├── TTF_NB.h                       # 工具库：文字/图片绘制、过渡动画、主题色、日志初始化、ShellExecute 等
+├── webview_main.cpp               # WebView 版宿主：全部业务逻辑 + 消息桥（推荐）
+├── ui/                            # WebView 版界面：index.html / style.css / app.js（纯视图层）
+├── main.cpp                       # SDL 版主程序：界面、事件循环与各功能模块
+├── TTF_NB.h                       # SDL 版工具库：文字/图片绘制、动画、主题色、日志、ShellExecute 等
 ├── logs/log.txt                   # 运行日志（每次启动覆盖，含调试输出与彩蛋，自动生成）
 ├── Student-NightmarePreview.sln   # Visual Studio 解决方案
 ├── Student-NightmarePreview.vcxproj
@@ -82,7 +109,8 @@ g++ -std=c++20 -O2 -mwindows -I<SDL2头文件目录> main.cpp \
 ├── *.png / look.bmp               # 界面图片与主题缩略图
 ├── msyh.ttc                       # 微软雅黑字体
 ├── Thanks.mp4                     # 鸣谢视频
-└── dist/                          # 已编译 exe 及全部运行依赖
+├── web-dist/                      # WebView 版 exe 及全部运行依赖
+└── dist/                          # SDL 版 exe 及全部运行依赖
 ```
 
 ## 已知问题与限制
@@ -90,7 +118,7 @@ g++ -std=c++20 -O2 -mwindows -I<SDL2头文件目录> main.cpp \
 - 程序仅支持 Windows；首次运行依赖 D 盘写入标记文件。
 - "游戏"模块尚未实现，属于开发中的占位功能。
 - `Lv()` 函数在积分达到 1000 及以上时缺少返回值，属于上游代码遗留问题。
-- 中文输入在部分输入法下可能异常，建议在"智能"模块使用英文输入法。
+- 中文输入在部分输入法下可能异常，建议在"人工智能"模块使用英文输入法。
 - 完全离线，官网与更新链接指向 GitHub Pages，部分地区可能无法访问。
 
 ## 作者与许可

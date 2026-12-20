@@ -1,0 +1,189 @@
+/* Student-Nightmare WebView Edition — 纯界面层
+ * 约定：本文件不含任何业务逻辑（题目生成、判分、积分、等级、计算器、彩蛋
+ * 全部由 C++ 宿主实现）。这里只做两件事：
+ *   1) 把用户操作通过 WebMessage 发给 C++；
+ *   2) 接收 C++ 的渲染指令 window.__render(json)，更新 DOM。
+ */
+(function () {
+    'use strict';
+
+    // ---------- 与宿主通信：JS → C++ ----------
+    function send(type, extra) {
+        if (!window.chrome || !window.chrome.webview) return;
+        var msg = { type: type };
+        if (extra) for (var k in extra) msg[k] = extra[k];
+        try { window.chrome.webview.postMessage(msg); } catch (e) {}
+    }
+    function action(name, extra) {
+        send('action', Object.assign({ name: name }, extra || {}));
+    }
+
+    // ---------- 工具 ----------
+    function $(id) { return document.getElementById(id); }
+    function showToast(text) {
+        var t = $('toast');
+        if (!t) return;
+        t.textContent = text || '';
+        t.classList.add('show');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(function () { t.classList.remove('show'); }, 2200);
+    }
+
+    // ---------- 页面切换（界面行为，逻辑由 C++ 触发） ----------
+    function go(page) {
+        document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
+        var el = $('page-' + page);
+        if (el) el.classList.add('active');
+    }
+
+    // ---------- 接收 C++ 渲染指令 ----------
+    window.__render = function (m) {
+        if (!m || !m.cmd) return;
+        switch (m.cmd) {
+            case 'page':
+                go(m.page);
+                break;
+            case 'theme':
+                if (m.system) {
+                    window.__sysTheme = m.system;
+                    if (window.__theme === 'auto') applyTheme('auto');
+                }
+                if (m.accent) document.documentElement.style.setProperty('--accent', m.accent);
+                break;
+            case 'score':
+                if ($('home-score')) $('home-score').textContent = m.score;
+                if ($('home-level')) $('home-level').textContent = m.level;
+                if ($('ch-score')) $('ch-score').textContent = m.score;
+                if ($('ch-level')) $('ch-level').textContent = m.level;
+                if ($('hw-level')) $('hw-level').textContent = m.level;
+                if ($('test-level')) $('test-level').textContent = m.level;
+                break;
+            case 'challenge':
+                if ($('ch-levelbadge')) $('ch-levelbadge').textContent = m.level + ' · ' + m.levelName;
+                if ($('ch-question')) $('ch-question').textContent = m.question;
+                if ($('ch-input')) { $('ch-input').value = ''; $('ch-input').focus(); }
+                if ($('ch-feedback')) { $('ch-feedback').textContent = ''; $('ch-feedback').className = 'quiz-feedback'; }
+                break;
+            case 'feedback': {
+                var fb = $(m.zone === 'challenge' ? 'ch-feedback' : 'test-feedback');
+                if (fb) {
+                    fb.textContent = m.text || '';
+                    fb.className = 'quiz-feedback ' + (m.ok ? 'ok' : 'no');
+                }
+                break;
+            }
+            case 'testQuestion':
+                if ($('test-remain')) $('test-remain').textContent = '剩余 ' + m.left + ' 题';
+                if ($('test-level')) $('test-level').textContent = m.level;
+                if ($('test-question')) $('test-question').textContent = m.question;
+                if ($('test-input')) { $('test-input').value = ''; $('test-input').focus(); }
+                if ($('test-feedback')) { $('test-feedback').textContent = ''; $('test-feedback').className = 'quiz-feedback'; }
+                if ($('test-box')) $('test-box').classList.remove('hidden');
+                if ($('test-result')) $('test-result').classList.add('hidden');
+                break;
+            case 'testResult':
+                if ($('res-correct')) $('res-correct').textContent = m.correct;
+                if ($('res-wrong')) $('res-wrong').textContent = m.wrong;
+                if ($('res-time')) $('res-time').textContent = m.time;
+                if ($('test-box')) $('test-box').classList.add('hidden');
+                if ($('test-result')) $('test-result').classList.remove('hidden');
+                break;
+            case 'smartResult':
+                if ($('smart-result')) $('smart-result').textContent = m.text;
+                break;
+            case 'toast':
+                showToast(m.text);
+                break;
+        }
+    };
+
+    // ---------- 主题（界面外观，纯前端行为） ----------
+    function applyTheme(theme) {
+        window.__theme = theme;
+        var actual = theme === 'auto' ? (window.__sysTheme || 'dark') : theme;
+        document.documentElement.setAttribute('data-theme', actual);
+        document.querySelectorAll('.theme-swatch').forEach(function (el) {
+            el.classList.toggle('selected', el.getAttribute('data-theme') === theme);
+        });
+    }
+    $('btn-theme').addEventListener('click', function () {
+        var order = ['auto', 'dark', 'light', 'green', 'blue'];
+        var idx = order.indexOf(window.__theme || 'auto');
+        var next = order[(idx + 1) % order.length];
+        applyTheme(next);
+        action('theme', { theme: next });
+        showToast('主题：' + next);
+    });
+    document.querySelectorAll('.theme-swatch').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var t = btn.getAttribute('data-theme');
+            applyTheme(t);
+            action('theme', { theme: t });
+        });
+    });
+
+    // ---------- 主界面导航：只转发，不决策 ----------
+    document.querySelectorAll('[data-go]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            action('page', { page: btn.getAttribute('data-go') });
+        });
+    });
+    document.querySelectorAll('[data-back]').forEach(function (btn) {
+        btn.addEventListener('click', function () { action('page', { page: 'home' }); });
+    });
+    $('btn-settings').addEventListener('click', function () { action('page', { page: 'settings' }); });
+
+    // ---------- 大闯关：输入与提交转发给 C++ ----------
+    function submitChallenge() {
+        var v = $('ch-input').value.trim();
+        if (v !== '') action('challengeSubmit', { answer: v });
+    }
+    $('ch-submit').addEventListener('click', submitChallenge);
+    $('ch-input').addEventListener('keydown', function (e) {
+        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); submitChallenge(); }
+    });
+
+    // ---------- 做作业 ----------
+    $('hw-generate').addEventListener('click', function () { action('homeworkGenerate'); });
+
+    // ---------- 测试 ----------
+    function submitTest() {
+        var v = $('test-input').value.trim();
+        if (v !== '') action('testSubmit', { answer: v });
+    }
+    $('test-submit').addEventListener('click', submitTest);
+    $('test-input').addEventListener('keydown', function (e) {
+        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); submitTest(); }
+    });
+
+    // ---------- 人工智能（表达式计算器） ----------
+    function runSmart() {
+        var v = $('smart-input').value.trim();
+        if (v !== '') action('smart', { input: v });
+    }
+    $('smart-run').addEventListener('click', runSmart);
+    $('smart-input').addEventListener('keydown', function (e) {
+        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); runSmart(); }
+    });
+
+    // ---------- 设置子页 ----------
+    document.querySelectorAll('[data-setting]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var k = btn.getAttribute('data-setting');
+            if (k === 'about') action('page', { page: 'about' });
+            else if (k === 'personalize') action('page', { page: 'personalize' });
+            else if (k === 'update') action('open', { target: 'update' });
+            else if (k === 'help') action('open', { target: 'help' });
+            else if (k === 'thanks') action('open', { target: 'thanks' });
+        });
+    });
+
+    // ---------- 全局 Esc 返回主页 ----------
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') action('page', { page: 'home' });
+    });
+
+    // ---------- 初始化 ----------
+    applyTheme('auto');
+    send('ready');
+})();

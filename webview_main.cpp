@@ -1,0 +1,741 @@
+// Student-Nightmare — WebView2 版宿主程序
+// Copyright(c) 2026 Francis442024. Licensed under GNU GPL v3.0
+//
+// 架构约定：所有功能逻辑（等级、出题、判分、积分、计算器、彩蛋、作业）都由本
+// C++ 文件实现；WebView 仅作为界面层，app.js 只负责渲染与转发用户操作。
+
+#include <windows.h>
+#include <WebView2.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <fstream>
+#include <filesystem>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+
+namespace fs = std::filesystem;
+
+// ---------- 动态加载 WebView2 Loader（避免依赖 MSVC 的 .lib） ----------
+typedef HRESULT(__stdcall* FnCreateEnv)(
+    PCWSTR, PCWSTR, PCWSTR,
+    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
+typedef HRESULT(__stdcall* FnGetVersion)(PCWSTR, LPWSTR*);
+
+static FnCreateEnv g_createEnv = nullptr;
+
+// ---------- 全局 ----------
+static HWND g_hwnd = nullptr;
+static ICoreWebView2Controller* g_controller = nullptr;
+static ICoreWebView2* g_webview = nullptr;
+
+// ---------- 工具 ----------
+static std::wstring Utf8ToWide(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    return w;
+}
+static std::string WideToUtf8(const std::wstring& w) {
+    if (w.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string s(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, &s[0], n, nullptr, nullptr);
+    if (!s.empty() && s.back() == '\0') s.pop_back();
+    return s;
+}
+static std::string AppDir() {
+    wchar_t path[MAX_PATH] = { 0 };
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring p(path);
+    size_t pos = p.find_last_of(L"\\/");
+    return WideToUtf8(p.substr(0, pos));
+}
+static std::string JsonEscape(const std::string& s) {
+    std::string out;
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
+// ---------- 日志（覆盖模式，UTF-8 BOM） ----------
+static void Log(const std::string& line) {
+    std::ofstream f(AppDir() + "/logs/log.txt", std::ios::app | std::ios::binary);
+    if (f) f << line << "\n";
+}
+static void InitLog() {
+    std::error_code ec;
+    fs::create_directories(AppDir() + "/logs", ec);
+    std::ofstream f(AppDir() + "/logs/log.txt", std::ios::trunc | std::ios::binary);
+    if (f) {
+        f.write("\xEF\xBB\xBF", 3); // UTF-8 BOM，记事本可直接显示中文
+        f << "##########################################\n";
+        f << "#                                        #\n";
+        f << "#      该副本不是正版，内部测试版本      #\n";
+        f << "#                                        #\n";
+        f << "##########################################\n";
+        f << "Student-Nightmare WebView Edition 启动\n";
+        Log("Dark");
+        Log("Light");
+        Log("新用户！");
+        Log("Theme color: #000000");
+    }
+}
+
+// ---------- 系统主题 ----------
+static std::string SystemTheme() {
+    HKEY hKey = nullptr;
+    DWORD value = 1, size = sizeof(DWORD);
+    if (RegOpenKeyExA(HKEY_CURRENT_USER,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        RegGetValueA(hKey, nullptr, "AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size);
+        RegCloseKey(hKey);
+    }
+    return value == 0 ? "dark" : "light";
+}
+static std::string AccentHex() {
+    DWORD c = 0; BOOL opaque = FALSE;
+    if (SUCCEEDED(DwmGetColorizationColor(&c, &opaque))) {
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        char buf[16];
+        snprintf(buf, sizeof(buf), "#%02X%02X%02X", r, g, b);
+        return buf;
+    }
+    return "#6ea8fe";
+}
+
+// =====================================================================
+//  以下为全部业务逻辑（从原 SDL 版 main.cpp / TTF_NB.h 原样移植到 C++）
+// =====================================================================
+
+// 渲染指令前置声明（定义在下方，业务逻辑会调用）
+static void RenderPage(const std::string& page);
+static void RenderToast(const std::string& text);
+static void RenderSmart(const std::string& text);
+
+// 等级：与原程序 Lv() 一致
+static std::string Lv(int score) {
+    if (score < 50) return "Lv1";
+    if (score < 100) return "Lv2";
+    if (score < 200) return "Lv3";
+    if (score < 500) return "Lv4";
+    return "Lv5";
+}
+static std::string LevelName(const std::string& level) {
+    if (level == "Lv1") return "加法";
+    if (level == "Lv2") return "加减法";
+    if (level == "Lv3") return "加减乘除";
+    if (level == "Lv4") return "进阶";
+    return "大师";
+}
+
+// 原题随机函数 someTime()：按系统时间 + 随机数生成 0..finally-1 的数
+static int SomeTime(int finally) {
+    SYSTEMTIME time;
+    GetLocalTime(&time);
+    int get = time.wDay * time.wHour * time.wYear * time.wMinute * time.wMilliseconds;
+    int got = rand() % 1000, got2 = rand() % 100;
+    get = (get + got) * got2;
+    if (finally == 114514) return get;
+    if (get > finally) {
+        while (get >= finally) get /= 10;
+    }
+    if (get <= 0) {
+        while (true) {
+            get = time.wDay * time.wHour * time.wYear * time.wMinute * time.wMilliseconds;
+            int r1 = rand() % 1000, r2 = rand() % 100;
+            get = (get + r1) * r2;
+            if (get > finally) {
+                while (get >= finally) get /= 10;
+            }
+            if (get > 0) break;
+        }
+    }
+    return get;
+}
+
+struct Question {
+    int one = 0, two = 0, da = 0;
+    char symbol = '+';
+};
+
+// 出题逻辑：与原程序大闯关 / 测试 / 作业三处完全一致
+static Question MakeQuestion(const std::string& level) {
+    Question q;
+    if (level == "Lv1") {
+        q.one = SomeTime(50);
+        q.two = SomeTime(50);
+        q.da = q.one + q.two;
+        q.symbol = '+';
+    } else if (level == "Lv2") {
+        int less = SomeTime(200);
+        if (less % 2 == 0) {
+            q.symbol = '+';
+            q.one = SomeTime(100);
+            q.two = SomeTime(100);
+            q.da = q.one + q.two;
+        } else {
+            q.symbol = '-';
+            q.one = SomeTime(150);
+            q.two = SomeTime(100);
+            if (q.one < q.two) std::swap(q.one, q.two);
+            q.da = q.one - q.two;
+        }
+    } else {
+        // Lv3 / Lv4 / Lv5 沿用原程序 Lv3 的四则混合出题
+        int less = SomeTime(200);
+        if (less % 4 == 0) {
+            q.symbol = '+'; q.one = SomeTime(150); q.two = SomeTime(150); q.da = q.one + q.two;
+        } else if (less % 4 == 1) {
+            q.symbol = '-'; q.one = SomeTime(200); q.two = SomeTime(100);
+            if (q.one < q.two) std::swap(q.one, q.two);
+            q.da = q.one - q.two;
+        } else if (less % 4 == 2) {
+            q.symbol = '*'; q.one = SomeTime(30); q.two = SomeTime(20); q.da = q.one * q.two;
+        } else {
+            q.symbol = '/'; q.two = SomeTime(50); q.one = q.two * SomeTime(15);
+            if (q.two == 0) q.two = 1;
+            q.da = q.one / q.two;
+        }
+    }
+    return q;
+}
+static std::string SymbolText(char s) {
+    if (s == '+') return "+";
+    if (s == '-') return "−";
+    if (s == '*') return "×";
+    if (s == '/') return "÷";
+    return std::string(1, s);
+}
+static std::string QuestionText(const Question& q) {
+    return std::to_string(q.one) + " " + SymbolText(q.symbol) + " " + std::to_string(q.two) + " = ?";
+}
+
+// ---------- 游戏状态 ----------
+struct GameState {
+    int score = 0;
+    std::string currentPage = "home";
+    Question challenge;
+    // 测试
+    int testLeft = 0, testCorrect = 0, testWrong = 0;
+    std::time_t testStart = 0;
+    Question testQ;
+    bool testActive = false;
+};
+static GameState g;
+
+// ---------- 原生能力 ----------
+static void OpenWithShell(const std::string& target) {
+    ShellExecuteA(NULL, "open", target.c_str(), NULL, NULL, SW_SHOWNORMAL);
+}
+
+// 生成作业（原程序做作业逻辑：100 道题写入 HomeWork.txt）
+static void GenerateHomework() {
+    std::string level = Lv(g.score);
+    std::string body;
+    for (int i = 0; i < 100; i++) {
+        Question q = MakeQuestion(level);
+        body += std::to_string(q.one) + SymbolText(q.symbol) + std::to_string(q.two) + "=         \n";
+    }
+    std::string path = AppDir() + "/HomeWork.txt";
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (f) {
+        f << "This is your homework. Keep going!\n" << body;
+        f.close();
+        Log("文件已成功写入当前目录：HomeWork.txt");
+        Log("别急！！！在开了在开了！！！");
+        OpenWithShell(path);
+        RenderToast("已生成 100 道题到 HomeWork.txt");
+    } else {
+        Log("我操了！无法创建或写入文件！");
+        RenderToast("无法写入 HomeWork.txt");
+    }
+}
+
+// 智能计算器 + 彩蛋（原程序智能模块逻辑）
+static void SmartRun(const std::string& input) {
+    Log(input);
+    std::string out;
+    if (input == "Esc" || input == "esc" || input == "ESC") {
+        RenderPage("home");
+        return;
+    }
+    if (input.find("名字") != std::string::npos || input.find("鍚嶅瓧") != std::string::npos) {
+        out = "小樱";
+    } else if (input.find("Francis") != std::string::npos || input.find("francis") != std::string::npos ||
+               input.find("閽熼渿瀹?") != std::string::npos) {
+        out = "这是我牛逼的作者";
+        OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
+    } else if (input.find("甯?") != std::string::npos) {
+        out = "钟震宇最帅";
+    } else if (input.find("LHQ") != std::string::npos) {
+        out = "I_See_You";
+    } else {
+        // 四则运算：与原程序一致，取最后一个出现的运算符位置
+        size_t loc = std::string::npos;
+        if (input.find('+') != std::string::npos) loc = input.find('+');
+        if (input.find('-') != std::string::npos) loc = input.find('-');
+        if (input.find('*') != std::string::npos) loc = input.find('*');
+        if (input.find('/') != std::string::npos) loc = input.find('/');
+        if (loc == std::string::npos) {
+            out = "请输入如 12+8 的表达式";
+        } else {
+            // 向左/右扫描数字边界
+            size_t a = 0, b = input.size();
+            if (loc > 0) {
+                size_t i = loc - 1;
+                while (true) {
+                    if (input[i] < '0' || input[i] > '9') { a = i + 1; break; }
+                    if (i == 0) { a = 0; break; }
+                    i--;
+                }
+            }
+            for (size_t i = loc + 1; i < input.size(); i++) {
+                if (input[i] < '0' || input[i] > '9') { b = i; break; }
+            }
+            if (a >= loc || b <= loc + 1) {
+                out = "请输入如 12+8 的表达式";
+            } else {
+                int one = std::atoi(input.substr(a, loc - a).c_str());
+                int two = std::atoi(input.substr(loc + 1, b - loc - 1).c_str());
+                int da = 0;
+                char op = input[loc];
+                if (op == '+') da = one + two;
+                else if (op == '-') da = one - two;
+                else if (op == '*') da = one * two;
+                else { if (two == 0) { out = "除数不能为0！"; Log(out); RenderSmart(out); return; } da = one / two; }
+                out = "计算结果：" + std::to_string(da);
+                Log(out);
+            }
+        }
+    }
+    RenderSmart(out);
+}
+
+// =====================================================================
+//  C++ → JS 渲染指令（通过 ExecuteScript 调用 window.__render）
+// =====================================================================
+#ifdef WV2_E2E_TEST
+// 端到端测试：注入脚本驱动界面，并把 DOM 结果写回日志。仅在测试构建中启用。
+class ResultHandler : public ICoreWebView2ExecuteScriptCompletedHandler {
+    ULONG ref = 1;
+public:
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref; }
+    ULONG STDMETHODCALLTYPE Release() override { return --ref; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICoreWebView2ExecuteScriptCompletedHandler)) {
+            *pp = this; AddRef(); return S_OK;
+        }
+        *pp = nullptr; return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, LPCWSTR result) override {
+        Log("[E2E] hr=" + std::to_string(hr) + " result=[" + WideToUtf8(result) + "]");
+        return S_OK;
+    }
+};
+static void E2EScript(const std::string& js) {
+    if (g_webview) g_webview->ExecuteScript(Utf8ToWide(js).c_str(), new ResultHandler());
+}
+static int g_e2eStep = 0;
+static void E2ENext() {
+    g_e2eStep++;
+    switch (g_e2eStep) {
+    case 1: E2EScript("'(init) score='+document.getElementById('home-score').textContent+' level='+document.getElementById('home-level').textContent"); break;
+    case 2: E2EScript("document.querySelector('[data-go=challenge]').click(); 'clicked-challenge'"); break;
+    case 3: E2EScript("'active='+document.querySelector('.page.active').id+' q='+document.getElementById('ch-question').textContent"); break;
+    case 4: E2EScript("document.getElementById('ch-input').value='1000000';document.getElementById('ch-submit').click();'submitted-wrong'"); break;
+    case 5: E2EScript("'feedback='+document.getElementById('ch-feedback').textContent+' score='+document.getElementById('ch-score').textContent"); break;
+    case 6: E2EScript("document.querySelector('[data-go=smart]').click();document.getElementById('smart-input').value='12+8';document.getElementById('smart-run').click();'ran-smart'"); break;
+    // 注：提交后 900ms 定时器会出新题；此处步骤间隔 600ms，反馈应仍可见
+    case 7: E2EScript("'smart='+document.getElementById('smart-result').textContent"); break;
+    case 8: E2EScript("document.getElementById('smart-input').value='LHQ';document.getElementById('smart-run').click();'ran-egg'"); break;
+    case 9: E2EScript("'egg='+document.getElementById('smart-result').textContent"); break;
+    case 10: E2EScript("document.querySelector('[data-go=homework]').click();document.getElementById('hw-generate').click();'generated-hw'"); break;
+    case 11: E2EScript("'done'"); break;
+    default: break;
+    }
+}
+#endif
+
+class NoopHandler : public ICoreWebView2ExecuteScriptCompletedHandler {
+    ULONG ref = 1;
+public:
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref; }
+    ULONG STDMETHODCALLTYPE Release() override { return --ref; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICoreWebView2ExecuteScriptCompletedHandler)) {
+            *pp = this; AddRef(); return S_OK;
+        }
+        *pp = nullptr; return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT, LPCWSTR) override { return S_OK; }
+};
+
+static void Render(const std::string& json) {
+    if (!g_webview) return;
+    std::string script = "window.__render && window.__render(" + json + ");";
+    g_webview->ExecuteScript(Utf8ToWide(script).c_str(), new NoopHandler());
+}
+static void RenderPage(const std::string& page) {
+    Render("{\"cmd\":\"page\",\"page\":\"" + JsonEscape(page) + "\"}");
+}
+static void RenderToast(const std::string& text) {
+    Render("{\"cmd\":\"toast\",\"text\":\"" + JsonEscape(text) + "\"}");
+}
+static void RenderScore() {
+    Render("{\"cmd\":\"score\",\"score\":" + std::to_string(g.score) +
+        ",\"level\":\"" + Lv(g.score) + "\"}");
+}
+static void RenderChallenge() {
+    std::string level = Lv(g.score);
+    Render("{\"cmd\":\"challenge\",\"level\":\"" + level + "\",\"levelName\":\"" +
+        LevelName(level) + "\",\"question\":\"" + JsonEscape(QuestionText(g.challenge)) + "\"}");
+    RenderScore();
+}
+static void RenderFeedback(const std::string& zone, bool ok, const std::string& text) {
+    Render("{\"cmd\":\"feedback\",\"zone\":\"" + zone + "\",\"ok\":" +
+        std::string(ok ? "true" : "false") + ",\"text\":\"" + JsonEscape(text) + "\"}");
+}
+static void RenderTestQuestion() {
+    Render("{\"cmd\":\"testQuestion\",\"left\":" + std::to_string(g.testLeft) +
+        ",\"level\":\"" + Lv(g.score) + "\",\"question\":\"" +
+        JsonEscape(QuestionText(g.testQ)) + "\"}");
+    RenderScore();
+}
+static void RenderSmart(const std::string& text) {
+    Render("{\"cmd\":\"smartResult\",\"text\":\"" + JsonEscape(text) + "\"}");
+}
+
+// ---------- 读取 UI 文件 ----------
+static std::string ReadTextFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return "";
+    std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF)
+        s.erase(0, 3);
+    return s;
+}
+static std::string BuildInlineHtml() {
+    std::string dir = AppDir() + "/ui";
+    std::string html = ReadTextFile(dir + "/index.html");
+    std::string css = ReadTextFile(dir + "/style.css");
+    std::string js = ReadTextFile(dir + "/app.js");
+    if (html.empty()) return "<h1>UI 文件缺失</h1>";
+    size_t lp = html.find("<link rel=\"stylesheet\" href=\"style.css\">");
+    if (lp != std::string::npos)
+        html.replace(lp, std::string("<link rel=\"stylesheet\" href=\"style.css\">").size(), "<style>\n" + css + "\n</style>");
+    size_t sp = html.find("<script src=\"app.js\"></script>");
+    if (sp != std::string::npos)
+        html.replace(sp, std::string("<script src=\"app.js\"></script>").size(), "<script>\n" + js + "\n</script>");
+    return html;
+}
+
+// ---------- JS → C++ 消息解析 ----------
+static std::string ExtractStr(const std::string& json, const std::string& key) {
+    std::string pat = "\"" + key + "\"";
+    size_t p = json.find(pat);
+    if (p == std::string::npos) return "";
+    p = json.find(':', p + pat.size());
+    if (p == std::string::npos) return "";
+    p++;
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) p++;
+    if (p >= json.size() || json[p] != '"') return "";
+    p++;
+    std::string out;
+    while (p < json.size()) {
+        char c = json[p++];
+        if (c == '"') break;
+        if (c == '\\' && p < json.size()) {
+            char n = json[p++];
+            if (n == 'n') out += '\n';
+            else if (n == 't') out += '\t';
+            else if (n == 'r') out += '\r';
+            else out += n;
+        } else out += c;
+    }
+    return out;
+}
+
+// 判分：答对 +5 / 答错 -8（原程序规则）
+static void Judge(const Question& q, const std::string& answer, const std::string& zone) {
+    int val = std::atoi(answer.c_str());
+    if (val == q.da) {
+        g.score += 5;
+        Log("Ture!!!");
+        RenderFeedback(zone, true, "✓ 正确！+5 分");
+    } else {
+        g.score -= 8;
+        Log("False!!!");
+        RenderFeedback(zone, false, "✗ 错误，正确答案 " + std::to_string(q.da) + "，-8 分");
+    }
+    RenderScore();
+}
+
+// 处理前端动作
+static void HandleMessage(const std::string& json) {
+    std::string type = ExtractStr(json, "type");
+    std::string name = ExtractStr(json, "name");
+
+    if (type == "log") {
+        Log(ExtractStr(json, "text"));
+    } else if (type == "ready") {
+        Render("{\"cmd\":\"theme\",\"system\":\"" + SystemTheme() +
+            "\",\"accent\":\"" + AccentHex() + "\"}");
+        RenderScore();
+    } else if (type == "action") {
+        if (name == "page") {
+            std::string page = ExtractStr(json, "page");
+            g.currentPage = page;
+            RenderPage(page);
+            if (page == "challenge") {
+                g.challenge = MakeQuestion(Lv(g.score));
+                RenderChallenge();
+            } else if (page == "homework") {
+                // 仅展示页面，等级由 score 指令下发
+            } else if (page == "test") {
+                g.testLeft = 50; g.testCorrect = 0; g.testWrong = 0;
+                g.testStart = std::time(nullptr); g.testActive = true;
+                g.testQ = MakeQuestion(Lv(g.score));
+                RenderTestQuestion();
+            }
+        } else if (name == "challengeNext") {
+            g.challenge = MakeQuestion(Lv(g.score));
+            RenderChallenge();
+        } else if (name == "challengeSubmit") {
+            Judge(g.challenge, ExtractStr(json, "answer"), "challenge");
+            // 保留反馈约 900ms，再出下一题（与原程序一致）
+            if (g_hwnd) SetTimer(g_hwnd, 3, 900, nullptr);
+        } else if (name == "homeworkGenerate") {
+            GenerateHomework();
+        } else if (name == "testSubmit") {
+            if (!g.testActive) return;
+            int val = std::atoi(ExtractStr(json, "answer").c_str());
+            if (val == g.testQ.da) { g.testCorrect++; g.score += 5; Log("Ture!!!"); }
+            else { g.testWrong++; g.score -= 8; Log("False!!!"); }
+            g.testLeft--;
+            RenderScore();
+            if (g.testLeft > 0) {
+                // 保留反馈约 250ms，再出下一题
+                if (g_hwnd) SetTimer(g_hwnd, 4, 250, nullptr);
+            } else {
+                g.testActive = false;
+                int mins = (int)std::difftime(std::time(nullptr), g.testStart) / 60;
+                if (mins < 1) mins = 1;
+                Render("{\"cmd\":\"testResult\",\"correct\":" + std::to_string(g.testCorrect) +
+                    ",\"wrong\":" + std::to_string(g.testWrong) +
+                    ",\"time\":\"" + std::to_string(mins) + " 分钟\"}");
+            }
+        } else if (name == "smart") {
+            SmartRun(ExtractStr(json, "input"));
+        } else if (name == "theme") {
+            Log("主题切换: " + ExtractStr(json, "theme"));
+        } else if (name == "open") {
+            std::string target = ExtractStr(json, "target");
+            if (target == "help") OpenWithShell(AppDir() + "/Helps.docx");
+            else if (target == "thanks") OpenWithShell(AppDir() + "/Thanks.mp4");
+            else if (target == "update" || target == "author")
+                OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
+        }
+    }
+}
+
+// ---------- WebMessage 接收 ----------
+class MsgHandler : public ICoreWebView2WebMessageReceivedEventHandler {
+    ULONG ref = 1;
+public:
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref; }
+    ULONG STDMETHODCALLTYPE Release() override { return --ref; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICoreWebView2WebMessageReceivedEventHandler)) {
+            *pp = this; AddRef(); return S_OK;
+        }
+        *pp = nullptr; return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) override {
+        LPWSTR raw = nullptr;
+        if (FAILED(args->get_WebMessageAsJson(&raw)) || !raw) return S_OK;
+        std::string json = WideToUtf8(raw);
+        CoTaskMemFree(raw);
+        HandleMessage(json);
+        return S_OK;
+    }
+};
+
+// ---------- Controller 完成回调 ----------
+class CtlHandler : public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler {
+    ULONG ref = 1;
+public:
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref; }
+    ULONG STDMETHODCALLTYPE Release() override { return --ref; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler)) {
+            *pp = this; AddRef(); return S_OK;
+        }
+        *pp = nullptr; return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, ICoreWebView2Controller* ctl) override {
+        if (FAILED(hr) || !ctl) { Log("Controller 创建失败"); return S_OK; }
+        ctl->AddRef();
+        g_controller = ctl;
+        ctl->get_CoreWebView2(&g_webview);
+        if (!g_webview) { Log("获取 WebView 失败"); return S_OK; }
+        g_webview->AddRef();
+
+        RECT r; GetClientRect(g_hwnd, &r);
+        ctl->put_Bounds(r);
+        ctl->put_IsVisible(TRUE);
+
+        ICoreWebView2Settings* settings = nullptr;
+        if (SUCCEEDED(g_webview->get_Settings(&settings)) && settings) {
+            settings->put_IsWebMessageEnabled(TRUE);
+            settings->put_IsScriptEnabled(TRUE);
+            settings->Release();
+        }
+        HRESULT hrm = g_webview->add_WebMessageReceived(new MsgHandler(), nullptr);
+        Log("add_WebMessageReceived hr=" + std::to_string(hrm));
+
+        std::string html = BuildInlineHtml();
+        HRESULT hrn = g_webview->NavigateToString(Utf8ToWide(html).c_str());
+        Log("NavigateToString hr=" + std::to_string(hrn) + "（内联 HTML，字节数 " + std::to_string(html.size()) + "）");
+#ifdef WV2_E2E_TEST
+        // 页面加载后逐步执行测试动作
+        SetTimer(g_hwnd, 2, 600, nullptr);
+#endif
+        return S_OK;
+    }
+};
+
+// ---------- Environment 完成回调 ----------
+class EnvHandler : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler {
+    ULONG ref = 1;
+public:
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref; }
+    ULONG STDMETHODCALLTYPE Release() override { return --ref; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler)) {
+            *pp = this; AddRef(); return S_OK;
+        }
+        *pp = nullptr; return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, ICoreWebView2Environment* env) override {
+        if (FAILED(hr) || !env) { Log("WebView2 环境创建失败（可能缺少运行时）"); return S_OK; }
+        env->CreateCoreWebView2Controller(g_hwnd, new CtlHandler());
+        return S_OK;
+    }
+};
+
+// ---------- 窗口过程 ----------
+LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_SIZE && g_controller) {
+        RECT r; GetClientRect(h, &r);
+        g_controller->put_Bounds(r);
+    }
+    if (m == WM_TIMER && w == 3) {
+        KillTimer(h, 3);
+        if (g.currentPage == "challenge") {
+            g.challenge = MakeQuestion(Lv(g.score));
+            RenderChallenge();
+        }
+        return 0;
+    }
+    if (m == WM_TIMER && w == 4) {
+        KillTimer(h, 4);
+        if (g.testActive && g.currentPage == "test") {
+            g.testQ = MakeQuestion(Lv(g.score));
+            RenderTestQuestion();
+        }
+        return 0;
+    }
+#ifdef WV2_E2E_TEST
+    if (m == WM_TIMER && w == 2) {
+        E2ENext();
+        if (g_e2eStep >= 11) { KillTimer(h, 2); PostQuitMessage(0); }
+        return 0;
+    }
+#endif
+    if (m == WM_CLOSE) {
+        Log("只要开始了就会有离别的时候，");
+        Log("只要开始了就会有结束的时刻，");
+        Log("只要开始了就会有新的开始。");
+        PostQuitMessage(0);
+        return 0;
+    }
+    if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
+    return DefWindowProcA(h, m, w, l);
+}
+
+// ---------- 入口 ----------
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
+    InitLog();
+    CoInitialize(nullptr);
+    srand((unsigned)time(nullptr));
+
+    HMODULE mod = LoadLibraryA("WebView2Loader.dll");
+    if (!mod) {
+        Log("无法加载 WebView2Loader.dll");
+        MessageBoxA(0, "缺少 WebView2Loader.dll，请确保与 exe 在同一目录。", "Student-Nightmare", MB_ICONERROR);
+        return 1;
+    }
+    g_createEnv = (FnCreateEnv)GetProcAddress(mod, "CreateCoreWebView2EnvironmentWithOptions");
+    if (!g_createEnv) {
+        Log("无法定位 WebView2 入口");
+        MessageBoxA(0, "WebView2Loader.dll 版本不兼容。", "Student-Nightmare", MB_ICONERROR);
+        return 1;
+    }
+    auto fnVer = (FnGetVersion)GetProcAddress(mod, "GetAvailableCoreWebView2BrowserVersionString");
+    if (fnVer) {
+        LPWSTR ver = nullptr;
+        if (SUCCEEDED(fnVer(nullptr, &ver)) && ver) {
+            Log(std::string("WebView2 运行时: ") + WideToUtf8(ver));
+            CoTaskMemFree(ver);
+        } else {
+            Log("警告：未检测到 WebView2 运行时");
+        }
+    }
+
+    WNDCLASSA wc = {};
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = "StudentNightmareWebView";
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    if (!RegisterClassA(&wc)) { Log("窗口类注册失败"); return 1; }
+
+    g_hwnd = CreateWindowA("StudentNightmareWebView", "Student-Nightmare · 学生练习",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1040, 720,
+        nullptr, nullptr, hInst, nullptr);
+    if (!g_hwnd) { Log("窗口创建失败"); return 1; }
+    ShowWindow(g_hwnd, nShow);
+    UpdateWindow(g_hwnd);
+
+    HRESULT hr = g_createEnv(nullptr, nullptr, nullptr, new EnvHandler());
+    if (FAILED(hr)) {
+        Log("WebView2 环境初始化失败");
+        MessageBoxA(0, "无法初始化 WebView2，请确认已安装 Edge WebView2 运行时。", "Student-Nightmare", MB_ICONERROR);
+        return 1;
+    }
+
+    MSG msg;
+    while (GetMessageA(&msg, nullptr, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    if (g_controller) g_controller->Release();
+    if (g_webview) g_webview->Release();
+    CoUninitialize();
+    return 0;
+}
