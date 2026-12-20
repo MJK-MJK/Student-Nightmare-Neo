@@ -998,6 +998,12 @@ static void Render(const std::string& json) {
     std::string script = "window.__render && window.__render(" + json + ");";
     g_webview->ExecuteScript(Utf8ToWide(script).c_str(), new NoopHandler());
 }
+// 下发当前系统明暗主题与强调色；前端在 auto 模式下据此切换 light/dark。
+// 启动时（ready）与系统主题变化（WM_SETTINGCHANGE）时都会调用。
+static void PushSystemTheme() {
+    Render("{\"cmd\":\"theme\",\"system\":\"" + SystemTheme() +
+        "\",\"accent\":\"" + AccentHex() + "\"}");
+}
 static void RenderPage(const std::string& page) {
     Render("{\"cmd\":\"page\",\"page\":\"" + JsonEscape(page) + "\"}");
 }
@@ -1160,8 +1166,7 @@ static void HandleMessage(const std::string& json) {
     if (type == "log") {
         Log(ExtractStr(json, "text"));
     } else if (type == "ready") {
-        Render("{\"cmd\":\"theme\",\"system\":\"" + SystemTheme() +
-            "\",\"accent\":\"" + AccentHex() + "\"}");
+        PushSystemTheme();
         RenderScore();
     } else if (type == "action") {
         if (name == "page") {
@@ -1336,6 +1341,16 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_SIZE && g_controller) {
         RECT r; GetClientRect(h, &r);
         g_controller->put_Bounds(r);
+    }
+    // 系统切换浅色/深色应用主题时广播 WM_SETTINGCHANGE("ImmersiveColorSet")，
+    // 重新读取注册表并下发，令 auto 模式实时跟随系统主题。
+    if (m == WM_SETTINGCHANGE) {
+        const char* section = (l) ? reinterpret_cast<const char*>(l) : nullptr;
+        if (!section || lstrcmpiA(section, "ImmersiveColorSet") == 0 ||
+            lstrcmpiA(section, "WindowsThemeElement") == 0) {
+            Log("系统主题变化: " + SystemTheme());
+            PushSystemTheme();
+        }
     }
     if (m == WM_TIMER && w == 3) {
         KillTimer(h, 3);
