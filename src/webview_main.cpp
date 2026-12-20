@@ -254,6 +254,42 @@ static std::string QuestionText(const Question& q) {
     return std::to_string(q.one) + " " + SymbolText(q.symbol) + " " + std::to_string(q.two) + " = ?";
 }
 
+// 作业专用出题：按指定题型与数据范围生成，操作数落在 [1, max]
+// types 为包含 '+' '-' '*' '/' 的字符串；范围与题型由前端选项卡传入
+static Question MakeHomeworkQuestion(const std::string& types, int max) {
+    Question q;
+    std::string ops;
+    for (char c : std::string("+-*/")) {
+        if (types.find(c) != std::string::npos) ops += c;
+    }
+    if (ops.empty()) ops = "+";
+
+    int m = max < 1 ? 50 : max;
+    if (m > 100000) m = 100000;
+    char op = ops[(size_t)(rand() % (int)ops.size())];
+    int a = 1 + rand() % m;
+    int b = 1 + rand() % m;
+    q.symbol = op;
+
+    if (op == '+') {
+        q.one = a; q.two = b; q.da = a + b;
+    } else if (op == '-') {
+        q.one = std::max(a, b); q.two = std::min(a, b);
+        q.da = q.one - q.two;
+    } else if (op == '*') {
+        // 乘法限制操作数规模，避免结果过大（int 内安全）
+        if (m > 1000) { a = 1 + rand() % 1000; b = 1 + rand() % 1000; }
+        q.one = a; q.two = b; q.da = a * b;
+    } else { // 除法：保证整除，且被除数不超过数据范围
+        q.two = b;
+        int maxQuot = m / std::max(1, b);
+        if (maxQuot < 1) maxQuot = 1;
+        q.da = 1 + rand() % maxQuot;
+        q.one = q.two * q.da;
+    }
+    return q;
+}
+
 // ---------- 游戏状态 ----------
 struct GameState {
     int64_t score = 0; // 高精度积分，避免累计加减分溢出
@@ -380,12 +416,13 @@ static void OpenWithShell(const std::string& target) {
     ShellExecuteA(NULL, "open", target.c_str(), NULL, NULL, SW_SHOWNORMAL);
 }
 
-// 生成作业（原程序做作业逻辑：100 道题写入 HomeWork.txt）
-static void GenerateHomework() {
-    std::string level = Lv(g.score);
+// 生成作业：数量、题型、数据范围由前端选项卡传入（全部在 C++ 出题）
+static void GenerateHomework(int count, const std::string& types, int max) {
+    if (count < 1) count = 1;
+    if (count > 500) count = 500;
     std::string body;
-    for (int i = 0; i < 100; i++) {
-        Question q = MakeQuestion(level);
+    for (int i = 0; i < count; i++) {
+        Question q = MakeHomeworkQuestion(types, max);
         body += std::to_string(q.one) + SymbolText(q.symbol) + std::to_string(q.two) + "=         \n";
     }
     std::string dir = DataDir("resources");
@@ -397,8 +434,10 @@ static void GenerateHomework() {
         f.close();
         Log("文件已成功写入 resources/HomeWork.txt");
         Log("别急！！！在开了在开了！！！");
+        Log("作业参数：数量 " + std::to_string(count) + "，题型 " + types +
+            "，数据范围 1-" + std::to_string(max));
         OpenWithShell(path);
-        RenderToast("已生成 100 道题到 HomeWork.txt");
+        RenderToast("已生成 " + std::to_string(count) + " 道题到 HomeWork.txt");
     } else {
         Log("我操了！无法创建或写入文件！");
         RenderToast("无法写入 HomeWork.txt");
@@ -611,6 +650,28 @@ static std::string ExtractStr(const std::string& json, const std::string& key) {
     return out;
 }
 
+// 解析 JSON 中的整数参数，缺失或非法时返回默认值
+static int ExtractInt(const std::string& json, const std::string& key, int def) {
+    std::string pat = "\"" + key + "\"";
+    size_t p = json.find(pat);
+    if (p == std::string::npos) return def;
+    p = json.find(':', p + pat.size());
+    if (p == std::string::npos) return def;
+    ++p;
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) ++p;
+    if (p >= json.size()) return def;
+    bool neg = false;
+    if (json[p] == '-') { neg = true; ++p; }
+    if (p >= json.size() || !std::isdigit((unsigned char)json[p])) return def;
+    long long v = 0;
+    while (p < json.size() && std::isdigit((unsigned char)json[p])) {
+        v = v * 10 + (json[p] - '0');
+        ++p;
+        if (v > 10000000) break;
+    }
+    return (int)(neg ? -v : v);
+}
+
 // 判分：答对 +5 / 答错 -8（原程序规则）
 static void Judge(const Question& q, const std::string& answer, const std::string& zone) {
     int val = std::atoi(answer.c_str());
@@ -661,7 +722,9 @@ static void HandleMessage(const std::string& json) {
             // 保留反馈约 900ms，再出下一题（与原程序一致）
             if (g_hwnd) SetTimer(g_hwnd, 3, 900, nullptr);
         } else if (name == "homeworkGenerate") {
-            GenerateHomework();
+            GenerateHomework(ExtractInt(json, "count", 100),
+                             ExtractStr(json, "types"),
+                             ExtractInt(json, "max", 50));
         } else if (name == "testSubmit") {
             if (!g.testActive) return;
             int val = std::atoi(ExtractStr(json, "answer").c_str());

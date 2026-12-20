@@ -104,10 +104,47 @@
             <div class="sub-score">等级 <b id="hw-level">Lv1</b></div>
         </header>
         <div class="center-stage">
-            <div class="panel">
+            <div class="panel hw-panel">
                 <div class="panel-icon">📄</div>
-                <h3>生成 100 道练习题</h3>
-                <p>根据你当前的等级自动生成口算题，并写入 <code>HomeWork.txt</code>，完成后用系统默认程序打开。</p>
+                <h3>自定义你的作业</h3>
+
+                <div class="hw-options">
+                    <div class="hw-field">
+                        <label for="hw-count">题目数量</label>
+                        <div class="hw-stepper">
+                            <button type="button" class="hw-step" data-step="-10">−</button>
+                            <input type="number" id="hw-count" min="1" max="500" value="100" inputmode="numeric">
+                            <button type="button" class="hw-step" data-step="10">＋</button>
+                        </div>
+                        <span class="hw-hint">1 – 500 道</span>
+                    </div>
+
+                    <div class="hw-field hw-field-types">
+                        <label>题目类型 <span class="hw-hint">可多选</span></label>
+                        <div class="hw-types">
+                            <label class="hw-type"><input type="checkbox" value="+" checked><span>＋ 加法</span></label>
+                            <label class="hw-type"><input type="checkbox" value="-" checked><span>− 减法</span></label>
+                            <label class="hw-type"><input type="checkbox" value="*" checked><span>× 乘法</span></label>
+                            <label class="hw-type"><input type="checkbox" value="/" checked><span>÷ 除法</span></label>
+                        </div>
+                    </div>
+
+                    <div class="hw-field hw-field-range">
+                        <label for="hw-max">题目难度 <span class="hw-hint">即数字范围</span></label>
+                        <div class="hw-range-row">
+                            <input type="range" id="hw-max" min="10" max="200" step="10" value="50">
+                            <output id="hw-max-val" for="hw-max">1 – 50</output>
+                        </div>
+                        <div class="hw-presets">
+                            <button type="button" class="hw-preset" data-max="20">入门 20</button>
+                            <button type="button" class="hw-preset" data-max="50">基础 50</button>
+                            <button type="button" class="hw-preset" data-max="100">进阶 100</button>
+                            <button type="button" class="hw-preset" data-max="200">挑战 200</button>
+                        </div>
+                    </div>
+                </div>
+
+                <p class="hw-desc">设置完成后写入 <code>HomeWork.txt</code>，并用系统默认程序打开。</p>
                 <button class="btn primary large" id="hw-generate">生成作业并打开</button>
                 <div class="notice" id="hw-notice"></div>
             </div>

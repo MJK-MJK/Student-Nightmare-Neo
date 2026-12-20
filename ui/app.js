@@ -143,8 +143,42 @@
         if (e.key === 'Enter') { e.preventDefault(); submitChallenge(); }
     });
 
-    // ---------- 做作业 ----------
-    $('hw-generate').addEventListener('click', function () { action('homeworkGenerate'); });
+    // ---------- 做作业：数量 / 题型 / 难度选项 ----------
+    function hwCount() {
+        var el = $('hw-count');
+        var n = parseInt(el.value, 10);
+        if (isNaN(n) || n < 1) n = 1;
+        if (n > 500) n = 500;
+        el.value = n;
+        return n;
+    }
+    document.querySelectorAll('.hw-step').forEach(function (b) {
+        b.addEventListener('click', function () {
+            $('hw-count').value = hwCount() + parseInt(b.getAttribute('data-step'), 10);
+            hwCount();
+        });
+    });
+    function syncRange() {
+        var m = parseInt($('hw-max').value, 10);
+        $('hw-max-val').textContent = '1 – ' + m;
+    }
+    $('hw-max').addEventListener('input', syncRange);
+    document.querySelectorAll('.hw-preset').forEach(function (b) {
+        b.addEventListener('click', function () {
+            $('hw-max').value = b.getAttribute('data-max');
+            syncRange();
+        });
+    });
+    $('hw-generate').addEventListener('click', function () {
+        var types = '';
+        document.querySelectorAll('.hw-types input:checked').forEach(function (c) { types += c.value; });
+        if (!types) { showToast('请至少选择一种题目类型'); return; }
+        action('homeworkGenerate', {
+            count: hwCount(),
+            types: types,
+            max: parseInt($('hw-max').value, 10)
+        });
+    });
 
     // ---------- 测试 ----------
     function submitTest() {
