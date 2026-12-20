@@ -266,6 +266,40 @@ struct GameState {
 };
 static GameState g;
 
+// ---------- 积分持久化 ----------
+// 积分是用户进度数据，与「每次启动覆盖」的日志分开保存：
+// 写入项目根目录的 score.txt（exe 位于 bin/ 时自动定位到上一级），web-dist 分发包则落在自身根目录。
+static std::string ScorePath() {
+    return RootDir() + "/score.txt";
+}
+static int LoadScore() {
+    std::ifstream f(fs::path(Utf8ToWide(ScorePath())), std::ios::binary);
+    if (!f) return 0;
+    std::string line;
+    if (!std::getline(f, line)) return 0;
+    size_t p = 0;
+    // 容忍 UTF-8 BOM 与前置空白
+    if (line.size() >= 3 && (unsigned char)line[0] == 0xEF &&
+        (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF) p = 3;
+    while (p < line.size() && (line[p] == ' ' || line[p] == '\t' || line[p] == '\r')) ++p;
+    try {
+        long long v = std::stoll(line.substr(p));
+        return (int)v;
+    } catch (...) {
+        Log("积分文件损坏，已按 0 分重新开始");
+        return 0;
+    }
+}
+static void SaveScore() {
+    std::ofstream f(fs::path(Utf8ToWide(ScorePath())), std::ios::trunc | std::ios::binary);
+    if (f) {
+        f << std::to_string(g.score) << "\n";
+        f.flush();
+    } else {
+        Log("警告：无法保存积分到 score.txt");
+    }
+}
+
 // ---------- 原生能力 ----------
 static void OpenWithShell(const std::string& target) {
     ShellExecuteA(NULL, "open", target.c_str(), NULL, NULL, SW_SHOWNORMAL);
@@ -427,6 +461,8 @@ static void RenderToast(const std::string& text) {
     Render("{\"cmd\":\"toast\",\"text\":\"" + JsonEscape(text) + "\"}");
 }
 static void RenderScore() {
+    SaveScore(); // 所有积分变动都经过这里，变动后立即落盘（关闭程序或崩溃都不丢失）
+    if (!g_webview) return;
     Render("{\"cmd\":\"score\",\"score\":" + std::to_string(g.score) +
         ",\"level\":\"" + Lv(g.score) + "\"}");
 }
@@ -711,6 +747,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 // ---------- 入口 ----------
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     InitLog();
+    g.score = LoadScore();
+    Log("已读取积分: " + std::to_string(g.score) + "，等级 " + Lv(g.score));
     CoInitialize(nullptr);
     srand((unsigned)time(nullptr));
 
