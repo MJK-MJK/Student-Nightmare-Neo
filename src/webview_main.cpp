@@ -39,6 +39,8 @@ static FnCreateEnv g_createEnv = nullptr;
 static HWND g_hwnd = nullptr;
 static ICoreWebView2Controller* g_controller = nullptr;
 static ICoreWebView2* g_webview = nullptr;
+// 上次下发给前端的系统主题（"light"/"dark"），用于检测系统主题变化并去重
+static std::string g_lastSystemTheme;
 
 // ---------- 工具 ----------
 static std::wstring Utf8ToWide(const std::string& s) {
@@ -999,9 +1001,14 @@ static void Render(const std::string& json) {
     g_webview->ExecuteScript(Utf8ToWide(script).c_str(), new NoopHandler());
 }
 // 下发当前系统明暗主题与强调色；前端在 auto 模式下据此切换 light/dark。
-// 启动时（ready）与系统主题变化（WM_SETTINGCHANGE）时都会调用。
+// 启动时（ready）、系统主题变化（WM_SETTINGCHANGE）与定时轮询时都会调用。
+// 只有主题真正变化时才下发，避免重复刷新前端。
 static void PushSystemTheme() {
-    Render("{\"cmd\":\"theme\",\"system\":\"" + SystemTheme() +
+    std::string cur = SystemTheme();
+    if (cur == g_lastSystemTheme) return;
+    g_lastSystemTheme = cur;
+    Log("系统主题下发: " + cur);
+    Render("{\"cmd\":\"theme\",\"system\":\"" + cur +
         "\",\"accent\":\"" + AccentHex() + "\"}");
 }
 static void RenderPage(const std::string& page) {
@@ -1342,15 +1349,17 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         RECT r; GetClientRect(h, &r);
         g_controller->put_Bounds(r);
     }
-    // 系统切换浅色/深色应用主题时广播 WM_SETTINGCHANGE("ImmersiveColorSet")，
-    // 重新读取注册表并下发，令 auto 模式实时跟随系统主题。
+    // 系统切换浅色/深色应用主题时广播 WM_SETTINGCHANGE("ImmersiveColorSet")。
+    // 不解析 lParam 字符串：跨进程/Unicode 下该指针不可靠，直接重读注册表即可，
+    // PushSystemTheme 内部去重，重复触发无副作用。
     if (m == WM_SETTINGCHANGE) {
-        const char* section = (l) ? reinterpret_cast<const char*>(l) : nullptr;
-        if (!section || lstrcmpiA(section, "ImmersiveColorSet") == 0 ||
-            lstrcmpiA(section, "WindowsThemeElement") == 0) {
-            Log("系统主题变化: " + SystemTheme());
-            PushSystemTheme();
-        }
+        PushSystemTheme();
+    }
+    // 定时器兜底：部分环境广播可能丢失，每 1.5 秒轮询一次注册表。
+    // 用 6 号定时器，避开已有的 2/3/4/5。
+    if (m == WM_TIMER && w == 6) {
+        PushSystemTheme();
+        return 0;
     }
     if (m == WM_TIMER && w == 3) {
         KillTimer(h, 3);
@@ -1438,6 +1447,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     if (!g_hwnd) { Log("窗口创建失败"); return 1; }
     ShowWindow(g_hwnd, nShow);
     UpdateWindow(g_hwnd);
+    SetTimer(g_hwnd, 6, 1500, nullptr); // 轮询系统主题变化，兜底 WM_SETTINGCHANGE 广播
 
     HRESULT hr = g_createEnv(nullptr, nullptr, nullptr, new EnvHandler());
     if (FAILED(hr)) {
