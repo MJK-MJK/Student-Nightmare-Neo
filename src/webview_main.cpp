@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <ctime>
 
 namespace fs = std::filesystem;
@@ -56,6 +57,33 @@ static std::string AppDir() {
     size_t pos = p.find_last_of(L"\\/");
     return WideToUtf8(p.substr(0, pos));
 }
+
+// ---------- 分类目录解析 ----------
+// 默认布局：exe 在主文件夹（项目根目录），ui、resources、logs 为同目录下的分类文件夹。
+// 兼容布局：exe 若放在 bin/ 子目录，则自动从上一级（项目根目录）查找这些文件夹。
+static std::string RootDir() {
+    std::string exe = AppDir();
+    size_t pos = exe.find_last_of("\\/");
+    if (pos == std::string::npos) return exe;
+    std::string folder = exe.substr(pos + 1);
+    std::transform(folder.begin(), folder.end(), folder.begin(),
+                   [](unsigned char c) { return (char)std::tolower(c); });
+    if (folder == "bin") return exe.substr(0, pos);
+    return exe;
+}
+static std::string DataDir(const std::string& sub) {
+    std::string flat = AppDir() + "/" + sub;
+    std::string classified = RootDir() + "/" + sub;
+    std::error_code ec;
+    if (fs::exists(fs::path(Utf8ToWide(flat)), ec)) return flat;
+    if (fs::exists(fs::path(Utf8ToWide(classified)), ec)) return classified;
+    return classified; // 默认在项目根目录下创建分类目录
+}
+static void EnsureDir(const std::string& dir) {
+    std::error_code ec;
+    fs::create_directories(fs::path(Utf8ToWide(dir)), ec);
+}
+
 static std::string JsonEscape(const std::string& s) {
     std::string out;
     for (unsigned char c : s) {
@@ -73,13 +101,13 @@ static std::string JsonEscape(const std::string& s) {
 
 // ---------- 日志（覆盖模式，UTF-8 BOM） ----------
 static void Log(const std::string& line) {
-    std::ofstream f(AppDir() + "/logs/log.txt", std::ios::app | std::ios::binary);
+    std::ofstream f(fs::path(Utf8ToWide(DataDir("logs") + "/log.txt")), std::ios::app | std::ios::binary);
     if (f) f << line << "\n";
 }
 static void InitLog() {
-    std::error_code ec;
-    fs::create_directories(AppDir() + "/logs", ec);
-    std::ofstream f(AppDir() + "/logs/log.txt", std::ios::trunc | std::ios::binary);
+    std::string dir = DataDir("logs");
+    EnsureDir(dir);
+    std::ofstream f(fs::path(Utf8ToWide(dir + "/log.txt")), std::ios::trunc | std::ios::binary);
     if (f) {
         f.write("\xEF\xBB\xBF", 3); // UTF-8 BOM，记事本可直接显示中文
         f << "##########################################\n";
@@ -251,12 +279,14 @@ static void GenerateHomework() {
         Question q = MakeQuestion(level);
         body += std::to_string(q.one) + SymbolText(q.symbol) + std::to_string(q.two) + "=         \n";
     }
-    std::string path = AppDir() + "/HomeWork.txt";
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    std::string dir = DataDir("resources");
+    EnsureDir(dir);
+    std::string path = dir + "/HomeWork.txt";
+    std::ofstream f(fs::path(Utf8ToWide(path)), std::ios::binary | std::ios::trunc);
     if (f) {
         f << "This is your homework. Keep going!\n" << body;
         f.close();
-        Log("文件已成功写入当前目录：HomeWork.txt");
+        Log("文件已成功写入 resources/HomeWork.txt");
         Log("别急！！！在开了在开了！！！");
         OpenWithShell(path);
         RenderToast("已生成 100 道题到 HomeWork.txt");
@@ -422,7 +452,7 @@ static void RenderSmart(const std::string& text) {
 
 // ---------- 读取 UI 文件 ----------
 static std::string ReadTextFile(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(fs::path(Utf8ToWide(path)), std::ios::binary);
     if (!f) return "";
     std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF)
@@ -430,7 +460,7 @@ static std::string ReadTextFile(const std::string& path) {
     return s;
 }
 static std::string BuildInlineHtml() {
-    std::string dir = AppDir() + "/ui";
+    std::string dir = DataDir("ui");
     std::string html = ReadTextFile(dir + "/index.html");
     std::string css = ReadTextFile(dir + "/style.css");
     std::string js = ReadTextFile(dir + "/app.js");
@@ -545,8 +575,8 @@ static void HandleMessage(const std::string& json) {
             Log("主题切换: " + ExtractStr(json, "theme"));
         } else if (name == "open") {
             std::string target = ExtractStr(json, "target");
-            if (target == "help") OpenWithShell(AppDir() + "/Helps.docx");
-            else if (target == "thanks") OpenWithShell(AppDir() + "/Thanks.mp4");
+            if (target == "help") OpenWithShell(DataDir("resources") + "/Helps.docx");
+            else if (target == "thanks") OpenWithShell(DataDir("resources") + "/Thanks.mp4");
             else if (target == "update" || target == "author")
                 OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
         }

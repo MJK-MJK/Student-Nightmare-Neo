@@ -13,7 +13,7 @@
 | 模块 | 说明 |
 | --- | --- |
 | **大闯关** | 根据当前积分动态出题，键盘输入数字、按空格提交。答对 +5 分，答错 -8 分，结果用绿/红反馈。 |
-| **做作业** | 按当前等级一次性生成 100 道算术题，写入当前目录的 `HomeWork.txt` 并尝试用系统默认程序打开。 |
+| **做作业** | 按当前等级一次性生成 100 道算术题，写入 `resources/HomeWork.txt` 并尝试用系统默认程序打开。 |
 | **测试** | 限时完成 50 道题，结束后显示正确数、错误数和用时（分钟）。 |
 | **人工智能** | 简单的四则运算表达式计算器，同时内置几个文字彩蛋（输入 `Francis`、`Esc` 等）。沿用原作者对该模块的称呼「人工智能」。 |
 | **游戏** | 占位模块，尚未实现完整玩法。 |
@@ -27,9 +27,9 @@
 
 ## 运行
 
-程序为**单文件启动**：直接双击根目录的 `Student-Nightmare.exe` 即可。所需的 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 与 `ui/` 界面目录均已放在同目录。
+程序入口为主文件夹（项目根目录）中的 `Student-Nightmare.exe`，双击即可启动。所需的 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 与 exe 同目录；`ui/`、`resources/`、`logs/` 也位于主文件夹。
 
-- `web-dist/` 是完整分发包，可直接整体拷贝分发（含全部依赖与资源）。
+- `web-dist/` 是完整分发包，结构与主文件夹相同（根目录 exe + `resources/`、`ui/`、`logs/`），可直接整体拷贝分发。
 - **依赖**：需要系统已安装 **Microsoft Edge WebView2 Runtime**（Win10/11 通常自带；若无，需从微软官网安装 Evergreen Runtime）。
 - 打开网页、帮助文档和鸣谢视频使用系统 Shell 关联程序，不会弹出临时命令行窗口。
 
@@ -37,26 +37,28 @@
 
 项目只保留 WebView 一版界面，源码组织如下：
 
-- `webview_main.cpp`：C++ 宿主，承载 WebView2 控件、消息桥，**并实现全部游戏业务逻辑与状态**（出题、判分、积分增减、等级判定、表达式计算、文字彩蛋、作业生成、日志、ShellExecute）。
+- `src/webview_main.cpp`：C++ 宿主，承载 WebView2 控件、消息桥，**并实现全部游戏业务逻辑与状态**（出题、判分、积分增减、等级判定、表达式计算、文字彩蛋、作业生成、日志、ShellExecute）。
 - `ui/index.html`、`ui/style.css`、`ui/app.js`：纯界面层。卡片式布局、毛玻璃质感、渐变背景与多套主题，支持响应式显示。`app.js` 只把用户点击/输入以消息形式发给 C++，再接收 C++ 下发的渲染指令更新 DOM，不含任何游戏规则。
 
 运行时由 C++ 将 CSS 与 JS 内联注入页面，避免本地文件路径与编码问题。宿主通过 `LoadLibrary` + `GetProcAddress` 动态加载 WebView2 Loader，因此不依赖 MSVC 的 `.lib`。
+
+**资源路径**：exe 位于主文件夹时，程序从同目录查找 `ui/`、`resources/`、`logs/`；若 exe 放在 `bin/` 子目录，则自动从上一级目录查找。两种布局都支持，因此 `web-dist/` 分发包只需整体拷贝即可。
 
 ### 从源码构建
 
 需要 MinGW64 的 `g++`，以及 WebView2 SDK 中的 `WebView2.h` 头文件。
 
 ```bash
-g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> webview_main.cpp \
+g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.cpp \
     -o Student-Nightmare.exe \
     -luser32 -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -ldwmapi
 ```
 
-其中 `-mwindows` 用于构建无控制台的 GUI 子系统程序（调试输出改由 `logs/log.txt` 承接）。编译后把 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 与 `ui/` 目录放到 exe 同目录即可运行。
+其中 `-mwindows` 用于构建无控制台的 GUI 子系统程序（调试输出改由 `logs/log.txt` 承接）。`WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 需与 exe 同在主文件夹，`ui/`、`resources/` 也保留在主文件夹。
 
 ## 日志
 
-程序为 Windows GUI 应用，**不显示调试控制台窗口**。所有原本输出到控制台的调试信息（包括启动时的横幅彩蛋、主题检测结果、运行提示、错误信息，以及退出时的诗句彩蛋）都会写入 exe 同目录下的 `logs/log.txt`：
+程序为 Windows GUI 应用，**不显示调试控制台窗口**。所有原本输出到控制台的调试信息（包括启动时的横幅彩蛋、主题检测结果、运行提示、错误信息，以及退出时的诗句彩蛋）都会写入主文件夹的 `logs/log.txt`：
 
 - 每次启动都会**覆盖**上一次的日志，文件中的内容始终对应最近一次运行。
 - 日志采用 UTF-8 编码（带 BOM），可用 Windows 记事本直接打开查看中文。
@@ -66,18 +68,23 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> webview_main.cpp \
 
 ```
 .
-├── webview_main.cpp               # C++ 宿主：全部业务逻辑 + WebView2 消息桥
-├── ui/                            # 界面层：index.html / style.css / app.js（纯视图）
-├── Student-Nightmare.exe          # 唯一启动项（WebView 版）
+├── README.md                      # 项目说明
+├── LICENSE.txt                    # GPL-3.0 许可证
+├── Student-Nightmare.exe          # 唯一启动项（WebView 版），位于主文件夹
 ├── WebView2Loader.dll             # WebView2 动态加载库
 ├── libgcc_s_seh-1.dll             # MinGW 运行库
 ├── libstdc++-6.dll                # MinGW 运行库
+├── src/
+│   └── webview_main.cpp           # C++ 宿主：全部业务逻辑 + WebView2 消息桥
+├── ui/                            # 界面层：index.html / style.css / app.js（纯视图）
+├── resources/
+│   ├── Helps.docx                 # 帮助文档
+│   ├── HomeWork.txt               # "做作业"模块生成的示例作业
+│   └── Thanks.mp4                 # 鸣谢视频
+├── media/                         # 视频制作工程与素材（AxR-Daydream.m4a、*.miora）
 ├── logs/log.txt                   # 运行日志（每次启动覆盖，含调试输出与彩蛋，自动生成）
-├── HomeWork.txt                   # "做作业"模块生成的示例作业
-├── Helps.docx                     # 帮助文档
-├── LICENSE.txt                    # GPL-3.0 许可证
-├── Thanks.mp4                     # 鸣谢视频
-└── web-dist/                      # 完整分发包（exe + 全部运行依赖）
+├── .build/                        # 构建与调试产物（不入库）
+└── web-dist/                      # 完整分发包（根目录 exe + resources/ + ui/ + logs/）
 ```
 
 ## 已知问题与限制
