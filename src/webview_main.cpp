@@ -1252,7 +1252,9 @@ static void HandleMessage(const std::string& json) {
             std::string target = ExtractStr(json, "target");
             if (target == "help") OpenWithShell(DataDir("resources") + "/Helps.docx");
             else if (target == "thanks") OpenWithShell(DataDir("resources") + "/Thanks.mp4");
-            else if (target == "update" || target == "author")
+            else if (target == "update")
+                OpenWithShell("https://github.com/MJK-MJK/Student-Nightmare-Neo");
+            else if (target == "author")
                 OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
         }
     }
