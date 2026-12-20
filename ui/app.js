@@ -88,6 +88,9 @@
                 if ($('test-box')) $('test-box').classList.remove('hidden');
                 if ($('test-result')) $('test-result').classList.add('hidden');
                 break;
+            case 'testTimer':
+                if ($('test-timer')) $('test-timer').textContent = m.text;
+                break;
             case 'testResult':
                 if ($('res-correct')) $('res-correct').textContent = m.correct;
                 if ($('res-wrong')) $('res-wrong').textContent = m.wrong;

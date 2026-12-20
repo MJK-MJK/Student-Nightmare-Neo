@@ -1031,6 +1031,15 @@ static void RenderTestQuestion() {
         JsonEscape(QuestionText(g.testQ)) + "\"}");
     RenderScore();
 }
+// 做题页实时计时：由 timer 5 每 100ms 驱动下发，单位秒、精确到 0.1 秒
+static void RenderTestTimer() {
+    if (!g.testActive) return;
+    double usedSec = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - g.testStart).count();
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.1f", usedSec);
+    Render("{\"cmd\":\"testTimer\",\"text\":\"用时 " + std::string(buf) + " 秒\"}");
+}
 static void RenderSmart(const std::string& text) {
     Render("{\"cmd\":\"smartResult\",\"text\":\"" + JsonEscape(text) + "\"}");
 }
@@ -1153,6 +1162,7 @@ static void HandleMessage(const std::string& json) {
         if (name == "page") {
             std::string page = ExtractStr(json, "page");
             g.currentPage = page;
+            if (g_hwnd) KillTimer(g_hwnd, 5); // 离开测试页时停止做题页计时
             RenderPage(page);
             if (page == "challenge") {
                 g.challenge = MakeQuestion(Lv(g.challengeCorrect));
@@ -1166,6 +1176,8 @@ static void HandleMessage(const std::string& json) {
                 g.testLevel = Lv(g.challengeCorrect);
                 g.testQ = MakeQuestion(g.testLevel);
                 RenderTestQuestion();
+                RenderTestTimer();
+                if (g_hwnd) SetTimer(g_hwnd, 5, 100, nullptr); // 做题页每 100ms 刷新用时
             }
         } else if (name == "challengeNext") {
             g.challenge = MakeQuestion(Lv(g.challengeCorrect));
@@ -1194,6 +1206,7 @@ static void HandleMessage(const std::string& json) {
                 if (g_hwnd) SetTimer(g_hwnd, 4, 250, nullptr);
             } else {
                 g.testActive = false;
+                if (g_hwnd) KillTimer(g_hwnd, 5); // 测试结束，停止做题页计时
                 double usedSec = std::chrono::duration<double>(
                     std::chrono::steady_clock::now() - g.testStart).count();
                 int64_t earned = TestScore(g.testCorrect, usedSec);
@@ -1328,6 +1341,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g.testQ = MakeQuestion(g.testLevel);
             RenderTestQuestion();
         }
+        return 0;
+    }
+    if (m == WM_TIMER && w == 5) {
+        if (g.testActive && g.currentPage == "test") RenderTestTimer();
         return 0;
     }
 #ifdef WV2_E2E_TEST
