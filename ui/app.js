@@ -163,9 +163,12 @@
         });
     }
     $('btn-theme').addEventListener('click', function () {
-        var order = ['auto', 'dark', 'light', 'green', 'blue'];
-        var idx = order.indexOf(window.__theme || 'auto');
-        var next = order[(idx + 1) % order.length];
+        // 主页按钮只在 auto/light/dark 间循环；green/blue 仅在设置页可选
+        var order = ['auto', 'light', 'dark'];
+        var cur = window.__theme || 'auto';
+        var idx = order.indexOf(cur);
+        // 当前是 green/blue（不在循环内）时先回到 auto，再进入三元循环
+        var next = idx === -1 ? 'auto' : order[(idx + 1) % order.length];
         applyTheme(next);
         action('theme', { theme: next });
         showToast('主题：' + next);
