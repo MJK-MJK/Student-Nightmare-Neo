@@ -94,8 +94,53 @@
             case 'toast':
                 showToast(m.text);
                 break;
+            case 'hwPreview':
+                renderHomeworkPreview(m);
+                break;
         }
     };
+
+    // 将 C++ 下发的题目渲染成教辅风格预览（纯视图，题目数据来自 C++）
+    function renderHomeworkPreview(m) {
+        var box = $('hw-preview');
+        if (!box) return;
+        box.classList.remove('hidden');
+        $('hw-preview-meta').textContent = m.meta || '';
+
+        var groupNames = ['一、加法运算', '二、减法运算', '三、乘法运算', '四、除法运算'];
+        var rank = { '+': 0, '−': 1, '×': 2, '÷': 3 };
+        var qs = m.qs || [];
+        var groups = [[], [], [], []];
+        qs.forEach(function (q) {
+            var r = rank[q.s] === undefined ? 0 : rank[q.s];
+            groups[r].push(q);
+        });
+
+        var html = '', num = 0;
+        groups.forEach(function (list, gi) {
+            if (!list.length) return;
+            html += '<div class="hw-pv-group"><h5>' + groupNames[gi] + '（共 ' + list.length + ' 题）</h5>';
+            list.forEach(function (q) {
+                num++;
+                html += '<div class="hw-pv-row">' + num + '. ' + q.o + ' ' + q.s + ' ' + q.t + ' = ________</div>';
+            });
+            html += '</div>';
+        });
+        $('hw-preview-questions').innerHTML = html;
+
+        var ansBox = $('hw-preview-answers');
+        if (m.withAnswers) {
+            var ans = '';
+            qs.forEach(function (q, i) {
+                ans += (i % 8 === 0 && i > 0 ? '\n' : '') + (i + 1) + '. ' + q.a + '　';
+            });
+            $('hw-preview-answer-list').textContent = ans;
+            ansBox.classList.remove('hidden');
+        } else {
+            ansBox.classList.add('hidden');
+        }
+        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
 
     // ---------- 主题（界面外观，纯前端行为） ----------
     function applyTheme(theme) {
@@ -180,6 +225,17 @@
             exact: $('hw-exact').checked ? 1 : 0,
             answers: $('hw-answers').checked ? 1 : 0
         });
+    });
+
+    // 预览区交互：收起 / 保存到电脑 / 重新生成
+    $('hw-preview-close').addEventListener('click', function () {
+        $('hw-preview').classList.add('hidden');
+    });
+    $('hw-preview-save').addEventListener('click', function () {
+        action('homeworkSave');
+    });
+    $('hw-preview-regenerate').addEventListener('click', function () {
+        $('hw-generate').click();
     });
 
     // ---------- 测试 ----------

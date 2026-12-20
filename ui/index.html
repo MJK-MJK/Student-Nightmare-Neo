@@ -154,9 +154,31 @@
                     </div>
                 </div>
 
-                <p class="hw-desc">设置完成后生成 Word 文档 <code>resources/HomeWork.docx</code>（教辅排版，参考答案可选），并用系统默认程序打开。</p>
-                <button class="btn primary large" id="hw-generate">生成作业并打开</button>
+                <p class="hw-desc">设置后先生成预览，确认题目无误再保存到电脑；保存时可选路径，默认文件名为「数学口算答题卡_年月日_时分秒」。</p>
+                <button class="btn primary large" id="hw-generate">生成预览</button>
                 <div class="notice" id="hw-notice"></div>
+
+                <div class="hw-preview hidden" id="hw-preview">
+                    <div class="hw-pv-head">
+                        <div>
+                            <h4>数学口算题卡</h4>
+                            <p class="hw-pv-meta" id="hw-preview-meta"></p>
+                        </div>
+                        <button type="button" class="btn ghost hw-pv-close" id="hw-preview-close">收起</button>
+                    </div>
+                    <div class="hw-pv-sheet" id="hw-preview-sheet">
+                        <div class="hw-pv-info">姓名：____________　班级：________　日期：________　用时：________　得分：________</div>
+                        <div class="hw-pv-questions" id="hw-preview-questions"></div>
+                        <div class="hw-pv-answers hidden" id="hw-preview-answers">
+                            <h4>参考答案</h4>
+                            <div class="hw-pv-answer-list" id="hw-preview-answer-list"></div>
+                        </div>
+                    </div>
+                    <div class="hw-pv-actions">
+                        <button type="button" class="btn primary large" id="hw-preview-save">💾 保存到电脑</button>
+                        <button type="button" class="btn ghost large" id="hw-preview-regenerate">重新生成</button>
+                    </div>
+                </div>
             </div>
         </div>
     </section>

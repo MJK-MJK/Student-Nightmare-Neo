@@ -8,6 +8,7 @@
 #include <WebView2.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <commdlg.h>
 #include <fstream>
 #include <filesystem>
 #include <sstream>
@@ -44,6 +45,7 @@ static std::wstring Utf8ToWide(const std::string& s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
     std::wstring w(n, 0);
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    if (!w.empty() && w.back() == L'\0') w.pop_back(); // 去掉结尾 null，避免拼接时形成内嵌 \0
     return w;
 }
 static std::string WideToUtf8(const std::wstring& w) {
@@ -158,6 +160,7 @@ static std::string AccentHex() {
 static void RenderPage(const std::string& page);
 static void RenderToast(const std::string& text);
 static void RenderSmart(const std::string& text);
+static void Render(const std::string& json);
 
 // 等级：与原程序 Lv() 一致
 static std::string Lv(int64_t score) {
@@ -570,7 +573,8 @@ static std::string XmlEsc(const std::string& s) {
 // 生成作业 Word 文档：教辅风格——居中标题、姓名/班级/日期/用时/得分栏、
 // 按题型分组、连续编号 + 答题横线、题目双栏；withAnswers=true 时末尾另起一页附参考答案。
 static std::string BuildHomeworkDocx(int count, const std::string& types, int max,
-                                     bool exact, bool withAnswers) {
+                                     bool exact, bool withAnswers,
+                                     std::vector<Question>* outQs = nullptr) {
     std::vector<Question> qs;
     qs.reserve(count);
     for (int i = 0; i < count; ++i) qs.push_back(MakeHomeworkQuestion(types, max, exact));
@@ -578,6 +582,7 @@ static std::string BuildHomeworkDocx(int count, const std::string& types, int ma
     auto rank = [](char c) { switch (c) { case '+': return 0; case '-': return 1; case '*': return 2; default: return 3; } };
     std::stable_sort(qs.begin(), qs.end(),
         [&](const Question& a, const Question& b) { return rank(a.symbol) < rank(b.symbol); });
+    if (outQs) *outQs = qs; // 同一批题目供 UI 预览使用，保证预览与文档一致
 
     std::string doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
     doc += "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>";
@@ -695,7 +700,49 @@ static std::string BuildHomeworkDocx(int count, const std::string& types, int ma
     return PackZip(parts);
 }
 
+// 生成作业预览用的默认文件名：数学口算答题卡_年月日_时分秒.docx
+static std::string HomeworkDefaultFileName() {
+    std::time_t t = std::time(nullptr);
+    std::tm tmNow = {};
+    localtime_s(&tmNow, &t);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "数学口算答题卡_%04d%02d%02d_%02d%02d%02d.docx",
+             tmNow.tm_year + 1900, tmNow.tm_mon + 1, tmNow.tm_mday,
+             tmNow.tm_hour, tmNow.tm_min, tmNow.tm_sec);
+    return std::string(buf);
+}
+
+// 把一批题目序列化成预览 JSON（题目数组 + 参数摘要 + 是否含答案）
+static std::string HomeworkPreviewJson(const std::vector<Question>& qs, int count,
+                                       const std::string& types, int max,
+                                       bool exact, bool withAnswers) {
+    std::string typeText;
+    for (char c : std::string("+-*/")) if (types.find(c) != std::string::npos) {
+        if (!typeText.empty()) typeText += " ";
+        typeText += SymbolText(c);
+    }
+    std::string meta = "共 " + std::to_string(count) + " 题　·　数据范围 1–" +
+        std::to_string(max) + "　·　" + (typeText.empty() ? "+" : typeText);
+    if (exact && types.find('/') != std::string::npos) meta += "　·　除法整除";
+
+    std::string json = "{\"cmd\":\"hwPreview\",\"withAnswers\":" +
+        std::string(withAnswers ? "true" : "false") +
+        ",\"meta\":\"" + JsonEscape(meta) + "\",\"qs\":[";
+    for (size_t i = 0; i < qs.size(); ++i) {
+        if (i) json += ",";
+        const Question& q = qs[i];
+        json += "{\"n\":" + std::to_string(i + 1) +
+                ",\"o\":" + std::to_string(q.one) +
+                ",\"s\":\"" + JsonEscape(SymbolText(q.symbol)) + "\"" +
+                ",\"t\":" + std::to_string(q.two) +
+                ",\"a\":\"" + JsonEscape(FormatNumber(q.da)) + "\"}";
+    }
+    json += "]}";
+    return json;
+}
+
 // 生成作业：数量、题型、数据范围由前端选项卡传入（全部在 C++ 出题）
+// 生成后写入 resources/HomeWork.docx（每次覆盖），并在 UI 内预览，不自动打开外部程序。
 static void GenerateHomework(int count, const std::string& types, int max,
                              bool exact, bool withAnswers) {
     if (count < 1) count = 1;
@@ -703,22 +750,76 @@ static void GenerateHomework(int count, const std::string& types, int max,
     std::string dir = DataDir("resources");
     EnsureDir(dir);
     std::string path = dir + "/HomeWork.docx";
-    std::string content = BuildHomeworkDocx(count, types, max, exact, withAnswers);
+    std::vector<Question> qs;
+    std::string content = BuildHomeworkDocx(count, types, max, exact, withAnswers, &qs);
     std::ofstream f(fs::path(Utf8ToWide(path)), std::ios::binary | std::ios::trunc);
     if (f) {
         f.write(content.data(), (std::streamsize)content.size());
         f.close();
-        Log("文件已成功写入 resources/HomeWork.docx");
+        Log("文件已成功写入 resources/HomeWork.docx（覆盖旧文件）");
         Log("别急！！！在开了在开了！！！");
         Log("作业参数：数量 " + std::to_string(count) + "，题型 " + types +
             "，数据范围 1-" + std::to_string(max) + (exact ? "，除法整除模式" : "") +
             (withAnswers ? "，含参考答案" : "，无参考答案"));
-        OpenWithShell(path);
-        RenderToast("已生成 " + std::to_string(count) + " 道题到 HomeWork.docx");
+        // 下发到 UI 预览（同一批题目），等待用户确认后再保存
+        Render(HomeworkPreviewJson(qs, count, types, max, exact, withAnswers));
+        RenderToast("已生成 " + std::to_string(count) + " 道题，请在下方预览后决定是否保存");
     } else {
         Log("我操了！无法创建或写入文件！");
         RenderToast("无法写入 HomeWork.docx");
     }
+}
+
+// 另存为：把预览用的 HomeWork.docx 复制到用户选定路径。
+// 默认文件名带时间戳；用户取消则不做任何事。
+static void SaveHomeworkAs() {
+    std::string src = DataDir("resources") + "/HomeWork.docx";
+    std::error_code ec;
+    if (!fs::exists(fs::path(Utf8ToWide(src)), ec)) {
+        RenderToast("尚无预览作业，请先生成");
+        return;
+    }
+    std::wstring srcWide = fs::path(Utf8ToWide(src)).wstring();
+    std::wstring defWide = Utf8ToWide(HomeworkDefaultFileName());
+    wchar_t fileBuf[1024] = { 0 };
+    wcsncpy(fileBuf, defWide.c_str(), 1023);
+
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = 1024;
+    ofn.lpstrFilter = L"Word 文档 (*.docx)\0*.docx\0所有文件 (*.*)\0*.*\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrDefExt = L"docx";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+
+#ifdef WV2_E2E_TEST
+    // E2E 无头环境不弹对话框：直接以默认文件名保存到 resources 目录验证链路
+    std::wstring target = fs::path(Utf8ToWide(DataDir("resources"))).wstring() + L"\\" + defWide;
+    BOOL ok = CopyFileW(srcWide.c_str(), target.c_str(), FALSE);
+    if (ok) {
+        Log("E2E 作业已另存为: " + WideToUtf8(target));
+        RenderToast("已保存到 " + WideToUtf8(target));
+    } else {
+        Log("E2E 另存失败, err=" + std::to_string(GetLastError()));
+        RenderToast("保存失败");
+    }
+#else
+    if (GetSaveFileNameW(&ofn)) {
+        std::wstring target(fileBuf);
+        BOOL ok = CopyFileW(srcWide.c_str(), target.c_str(), FALSE);
+        if (ok) {
+            Log("作业已另存为: " + WideToUtf8(target));
+            RenderToast("已保存到 " + WideToUtf8(target));
+        } else {
+            Log("另存失败: " + WideToUtf8(target) + " err=" + std::to_string(GetLastError()));
+            RenderToast("保存失败，请检查路径是否可写");
+        }
+    } else {
+        Log("用户取消保存作业");
+    }
+#endif
 }
 
 // 智能计算器 + 彩蛋（原程序智能模块逻辑）
@@ -819,8 +920,10 @@ static void E2ENext() {
     case 7: E2EScript("'smart='+document.getElementById('smart-result').textContent"); break;
     case 8: E2EScript("document.getElementById('smart-input').value='LHQ';document.getElementById('smart-run').click();'ran-egg'"); break;
     case 9: E2EScript("'egg='+document.getElementById('smart-result').textContent"); break;
-    case 10: E2EScript("document.querySelector('[data-go=homework]').click();document.getElementById('hw-generate').click();'generated-hw'"); break;
-    case 11: E2EScript("'done'"); break;
+    case 10: E2EScript("document.querySelector('[data-go=homework]').click();document.getElementById('hw-generate').click();'clicked-generate'"); break;
+    case 11: E2EScript("'previewVisible='+!document.getElementById('hw-preview').classList.contains('hidden')+' rows='+document.querySelectorAll('#hw-preview-questions .hw-pv-row').length+' meta='+document.getElementById('hw-preview-meta').textContent"); break;
+    case 12: E2EScript("document.getElementById('hw-preview-save').click();'clicked-save'"); break;
+    case 13: E2EScript("'done'"); break;
     default: break;
     }
 }
@@ -1004,6 +1107,8 @@ static void HandleMessage(const std::string& json) {
                              ExtractInt(json, "max", 50),
                              ExtractInt(json, "exact", 0) != 0,
                              ExtractInt(json, "answers", 1) != 0);
+        } else if (name == "homeworkSave") {
+            SaveHomeworkAs();
         } else if (name == "testSubmit") {
             if (!g.testActive) return;
             double val = std::atof(ExtractStr(json, "answer").c_str());
@@ -1146,7 +1251,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 #ifdef WV2_E2E_TEST
     if (m == WM_TIMER && w == 2) {
         E2ENext();
-        if (g_e2eStep >= 11) { KillTimer(h, 2); PostQuitMessage(0); }
+        if (g_e2eStep >= 13) { KillTimer(h, 2); PostQuitMessage(0); }
         return 0;
     }
 #endif
