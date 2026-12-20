@@ -31,6 +31,7 @@
 
     // ---------- 页面切换（界面行为，逻辑由 C++ 触发） ----------
     function go(page) {
+        window.__currentPage = page;
         document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
         var el = $('page-' + page);
         if (el) el.classList.add('active');
@@ -188,7 +189,11 @@
         });
     });
     document.querySelectorAll('[data-back]').forEach(function (btn) {
-        btn.addEventListener('click', function () { action('page', { page: 'home' }); });
+        btn.addEventListener('click', function () {
+            // 设置子页的返回按钮带 data-back="settings"，其余默认回主页
+            var target = btn.getAttribute('data-back') || 'home';
+            action('page', { page: target });
+        });
     });
     $('btn-settings').addEventListener('click', function () { action('page', { page: 'settings' }); });
 
@@ -284,9 +289,13 @@
         });
     });
 
-    // ---------- 全局 Esc 返回主页 ----------
+    // ---------- 全局 Esc 返回 ----------
     document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') action('page', { page: 'home' });
+        if (e.key !== 'Escape') return;
+        // 设置子页（关于/个性化）Esc 返回设置页，其余返回主页
+        var p = window.__currentPage;
+        var target = (p === 'about' || p === 'personalize') ? 'settings' : 'home';
+        action('page', { page: target });
     });
 
     // ---------- 初始化 ----------
