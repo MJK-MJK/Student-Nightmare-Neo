@@ -162,12 +162,12 @@ static void RenderToast(const std::string& text);
 static void RenderSmart(const std::string& text);
 static void Render(const std::string& json);
 
-// 等级：与原程序 Lv() 一致
-static std::string Lv(int64_t score) {
-    if (score < 50) return "Lv1";
-    if (score < 100) return "Lv2";
-    if (score < 200) return "Lv3";
-    if (score < 500) return "Lv4";
+// 等级：由大闯关累计正确题数决定（与积分解耦），升级阈值沿用原积分阈值，与原程序 Lv() 一致
+static std::string Lv(int64_t correctCount) {
+    if (correctCount < 50) return "Lv1";
+    if (correctCount < 100) return "Lv2";
+    if (correctCount < 200) return "Lv3";
+    if (correctCount < 500) return "Lv4";
     return "Lv5";
 }
 static std::string LevelName(const std::string& level) {
@@ -383,6 +383,7 @@ static Question MakeHomeworkQuestion(const std::string& types, int max, bool exa
 // ---------- 游戏状态 ----------
 struct GameState {
     int64_t score = 0; // 高精度积分，避免累计加减分溢出
+    int64_t challengeCorrect = 0; // 大闯关累计正确题数（决定等级，只增不减）
     std::string currentPage = "home";
     Question challenge;
     // 测试
@@ -393,16 +394,18 @@ struct GameState {
 };
 static GameState g;
 
-// ---------- 积分持久化（高精度加密 + 校验的二进制存档）----------
-// 积分是用户进度数据，与「每次启动覆盖」的日志分开保存。
-// 积分用 64 位高精度整数存储与运算，避免累计加减分时的整数溢出。
-// 存档 score.dat 为固定 24 字节二进制：magic + version + 两个 32 位密文半字 + 64 位 FNV-1a 校验和。
-// 积分先提升为 uint64_t，再拆成高/低两个 32 位半字分别做可逆混淆；
+// ---------- 进度持久化（高精度加密 + 校验的二进制存档）----------
+// 积分与大闯关正确题数都是用户进度数据，与「每次启动覆盖」的日志分开保存。
+// 两者都用 64 位高精度整数存储与运算，避免累计加减时的整数溢出。
+// 存档 score.dat 为固定 32 字节二进制：
+//   magic + version + 积分密文(2×32 位半字) + 正确题数密文(2×32 位半字) + 64 位 FNV-1a 校验和。
+// 每个值先提升为 uint64_t，再拆成高/低两个 32 位半字分别做可逆混淆（同一套算法/密钥）；
 // 半字运算全部在无符号域进行并按 2^32 显式取模（标准定义的行为，不是有符号溢出）。
-// 直接改字节或用记事本编辑都会破坏校验，从而被识别为篡改并回退到 0 分。
+// 直接改字节或用记事本编辑都会破坏校验，从而被识别为篡改并回退到初始值。
 // 说明：这是防「随意更改」的轻量保护，不是用于对抗逆向工程的强加密。
 static const uint32_t SCORE_MAGIC = 0x534E524Bu; // "SNRK" 文件标识
-static const uint32_t SCORE_VERSION = 2u;
+static const uint32_t SCORE_VERSION = 3u; // v3：积分 + 大闯关正确题数（同一存档、同一加密方式）
+static const uint32_t SCORE_VERSION_V2 = 2u; // v2：仅积分的旧格式（24 字节）
 static const uint32_t SCORE_KEY_A = 0x5A17C3E9u; // 硬编码密钥（混淆用）
 static const uint32_t SCORE_KEY_B = 0x1B6D8F23u;
 static const uint32_t SCORE_KEY_C = 0x7E4A9D51u;
@@ -446,11 +449,13 @@ static uint64_t Fnv1a64(const uint8_t* p, size_t n) {
 static std::string ScorePath() {
     return RootDir() + "/score.dat";
 }
-static int64_t LoadScore() {
+// 进度：积分 g.score 与大闯关正确题数 g.challengeCorrect 一起读写。
+// 返回 true 表示成功载入（调用方保留初值 0 即可）。
+static bool LoadProgress() {
     std::error_code ec;
     std::string path = ScorePath();
     if (!fs::exists(fs::path(Utf8ToWide(path)), ec)) {
-        // 兼容旧版明文存档：首次升级时读取旧 score.txt，之后由 SaveScore 写成加密格式
+        // 兼容旧版明文存档：首次升级时读取旧 score.txt，之后由 SaveProgress 写成加密格式
         std::string legacy = RootDir() + "/score.txt";
         if (fs::exists(fs::path(Utf8ToWide(legacy)), ec)) {
             std::ifstream lf(fs::path(Utf8ToWide(legacy)), std::ios::binary);
@@ -459,45 +464,68 @@ static int64_t LoadScore() {
                 try {
                     int64_t v = (int64_t)std::stoll(line);
                     Log("已从旧版明文存档迁移积分: " + std::to_string(v));
-                    return v;
+                    g.score = v;
+                    return true;
                 } catch (...) {}
             }
         }
-        return 0;
+        return false;
     }
-    uint32_t w[4] = { 0, 0, 0, 0 };
-    uint64_t check = 0;
+    uint64_t size = fs::file_size(fs::path(Utf8ToWide(path)), ec);
+    if (ec) return false;
     std::ifstream f(fs::path(Utf8ToWide(path)), std::ios::binary);
-    if (!f) return 0;
-    f.read((char*)w, sizeof(w));
-    f.read((char*)&check, sizeof(check));
-    if (!f) {
-        Log("积分存档长度异常，已按 0 分重新开始");
-        return 0;
+    if (!f) return false;
+
+    if (size == 32u) { // v3：积分 + 大闯关正确题数
+        uint32_t w[6] = { 0, 0, 0, 0, 0, 0 };
+        uint64_t check = 0;
+        f.read((char*)w, sizeof(w));
+        f.read((char*)&check, sizeof(check));
+        if (!f) { Log("进度存档长度异常，已重新开始"); return false; }
+        if (w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION) {
+            Log("进度存档格式不符，已重新开始"); return false;
+        }
+        if (Fnv1a64((const uint8_t*)w, 24) != check) {
+            Log("进度存档校验失败（疑似篡改），已重新开始"); return false;
+        }
+        g.score = (int64_t)DecryptScore(w[2], w[3]);
+        g.challengeCorrect = (int64_t)DecryptScore(w[4], w[5]);
+        return true;
     }
-    if (w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION) {
-        Log("积分存档格式不符，已按 0 分重新开始");
-        return 0;
+    if (size == 24u) { // v2：仅积分的旧格式，正确题数按 0 计
+        uint32_t w[4] = { 0, 0, 0, 0 };
+        uint64_t check = 0;
+        f.read((char*)w, sizeof(w));
+        f.read((char*)&check, sizeof(check));
+        if (!f) { Log("进度存档长度异常，已重新开始"); return false; }
+        if (w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION_V2) {
+            Log("进度存档格式不符，已重新开始"); return false;
+        }
+        if (Fnv1a64((const uint8_t*)w, 16) != check) {
+            Log("进度存档校验失败（疑似篡改），已重新开始"); return false;
+        }
+        g.score = (int64_t)DecryptScore(w[2], w[3]);
+        g.challengeCorrect = 0;
+        Log("已从旧版积分存档迁移，大闯关正确题数按 0 计");
+        return true;
     }
-    if (Fnv1a64((const uint8_t*)w, 16) != check) {
-        Log("积分存档校验失败（疑似篡改），已按 0 分重新开始");
-        return 0;
-    }
-    return (int64_t)DecryptScore(w[2], w[3]);
+    Log("进度存档长度异常，已重新开始");
+    return false;
 }
-static void SaveScore() {
-    uint32_t w[4] = { 0, 0, 0, 0 };
+static void SaveProgress() {
+    uint32_t w[6] = { 0, 0, 0, 0, 0, 0 };
     w[0] = SCORE_MAGIC;
     w[1] = SCORE_VERSION;
     EncryptScore((int64_t)g.score, w[2], w[3]);
-    uint64_t check = Fnv1a64((const uint8_t*)w, 16);
+    EncryptScore((int64_t)g.challengeCorrect, w[4], w[5]);
+    uint64_t check = Fnv1a64((const uint8_t*)w, 24);
     std::ofstream f(fs::path(Utf8ToWide(ScorePath())), std::ios::trunc | std::ios::binary);
     if (f) {
         f.write((const char*)w, sizeof(w));
         f.write((const char*)&check, sizeof(check));
         f.flush();
     } else {
-        Log("警告：无法保存积分到 score.dat");
+        Log("警告：无法保存进度到 score.dat");
     }
 }
 
@@ -955,13 +983,13 @@ static void RenderToast(const std::string& text) {
     Render("{\"cmd\":\"toast\",\"text\":\"" + JsonEscape(text) + "\"}");
 }
 static void RenderScore() {
-    SaveScore(); // 所有积分变动都经过这里，变动后立即落盘（关闭程序或崩溃都不丢失）
+    SaveProgress(); // 积分或正确题数变动都经过这里，变动后立即落盘（关闭程序或崩溃都不丢失）
     if (!g_webview) return;
     Render("{\"cmd\":\"score\",\"score\":" + std::to_string(g.score) +
-        ",\"level\":\"" + Lv(g.score) + "\"}");
+        ",\"level\":\"" + Lv(g.challengeCorrect) + "\"}");
 }
 static void RenderChallenge() {
-    std::string level = Lv(g.score);
+    std::string level = Lv(g.challengeCorrect);
     Render("{\"cmd\":\"challenge\",\"level\":\"" + level + "\",\"levelName\":\"" +
         LevelName(level) + "\",\"question\":\"" + JsonEscape(QuestionText(g.challenge)) + "\"}");
     RenderScore();
@@ -972,7 +1000,7 @@ static void RenderFeedback(const std::string& zone, bool ok, const std::string& 
 }
 static void RenderTestQuestion() {
     Render("{\"cmd\":\"testQuestion\",\"left\":" + std::to_string(g.testLeft) +
-        ",\"level\":\"" + Lv(g.score) + "\",\"question\":\"" +
+        ",\"level\":\"" + Lv(g.challengeCorrect) + "\",\"question\":\"" +
         JsonEscape(QuestionText(g.testQ)) + "\"}");
     RenderScore();
 }
@@ -1057,6 +1085,7 @@ static void Judge(const Question& q, const std::string& answer, const std::strin
     double val = std::atof(answer.c_str());
     if (AnswerEqual(val, q.da)) {
         g.score += 5;
+        g.challengeCorrect++; // 等级只绑定大闯关正确题数，与积分解耦
         Log("Ture!!!");
         RenderFeedback(zone, true, "✓ 正确！+5 分");
     } else {
@@ -1084,18 +1113,18 @@ static void HandleMessage(const std::string& json) {
             g.currentPage = page;
             RenderPage(page);
             if (page == "challenge") {
-                g.challenge = MakeQuestion(Lv(g.score));
+                g.challenge = MakeQuestion(Lv(g.challengeCorrect));
                 RenderChallenge();
             } else if (page == "homework") {
-                // 仅展示页面，等级由 score 指令下发
+                // 仅展示页面，等级由 score 指令下发（等级值已改为按大闯关正确题数计算）
             } else if (page == "test") {
                 g.testLeft = 50; g.testCorrect = 0; g.testWrong = 0;
                 g.testStart = std::time(nullptr); g.testActive = true;
-                g.testQ = MakeQuestion(Lv(g.score));
+                g.testQ = MakeQuestion(Lv(g.challengeCorrect));
                 RenderTestQuestion();
             }
         } else if (name == "challengeNext") {
-            g.challenge = MakeQuestion(Lv(g.score));
+            g.challenge = MakeQuestion(Lv(g.challengeCorrect));
             RenderChallenge();
         } else if (name == "challengeSubmit") {
             Judge(g.challenge, ExtractStr(json, "answer"), "challenge");
@@ -1235,7 +1264,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_TIMER && w == 3) {
         KillTimer(h, 3);
         if (g.currentPage == "challenge") {
-            g.challenge = MakeQuestion(Lv(g.score));
+            g.challenge = MakeQuestion(Lv(g.challengeCorrect));
             RenderChallenge();
         }
         return 0;
@@ -1243,7 +1272,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_TIMER && w == 4) {
         KillTimer(h, 4);
         if (g.testActive && g.currentPage == "test") {
-            g.testQ = MakeQuestion(Lv(g.score));
+            g.testQ = MakeQuestion(Lv(g.challengeCorrect));
             RenderTestQuestion();
         }
         return 0;
@@ -1269,8 +1298,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 // ---------- 入口 ----------
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     InitLog();
-    g.score = LoadScore();
-    Log("已读取积分: " + std::to_string(g.score) + "，等级 " + Lv(g.score));
+    LoadProgress();
+    Log("已读取积分: " + std::to_string(g.score) + "，大闯关正确题数: " +
+        std::to_string(g.challengeCorrect) + "，等级 " + Lv(g.challengeCorrect));
     CoInitialize(nullptr);
     srand((unsigned)time(nullptr));
 
