@@ -177,7 +177,8 @@
             count: hwCount(),
             types: types,
             max: parseInt($('hw-max').value, 10),
-            exact: $('hw-exact').checked ? 1 : 0
+            exact: $('hw-exact').checked ? 1 : 0,
+            answers: $('hw-answers').checked ? 1 : 0
         });
     });
 

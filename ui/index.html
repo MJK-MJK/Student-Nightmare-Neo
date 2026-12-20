@@ -132,6 +132,11 @@
                             <span class="hw-exact-track"><span class="hw-exact-thumb"></span></span>
                             <span class="hw-exact-text">除法仅出整除题<small>关闭时可出有限小数题</small></span>
                         </label>
+                        <label class="hw-exact" for="hw-answers">
+                            <input type="checkbox" id="hw-answers" checked>
+                            <span class="hw-exact-track"><span class="hw-exact-thumb"></span></span>
+                            <span class="hw-exact-text">附带参考答案<small>关闭后只输出题目，适合先练后对</small></span>
+                        </label>
                     </div>
 
                     <div class="hw-field hw-field-range">
@@ -149,7 +154,7 @@
                     </div>
                 </div>
 
-                <p class="hw-desc">设置完成后生成 Word 文档 <code>resources/HomeWork.docx</code>（教辅排版，含参考答案），并用系统默认程序打开。</p>
+                <p class="hw-desc">设置完成后生成 Word 文档 <code>resources/HomeWork.docx</code>（教辅排版，参考答案可选），并用系统默认程序打开。</p>
                 <button class="btn primary large" id="hw-generate">生成作业并打开</button>
                 <div class="notice" id="hw-notice"></div>
             </div>

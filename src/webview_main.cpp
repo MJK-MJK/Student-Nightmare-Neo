@@ -568,8 +568,9 @@ static std::string XmlEsc(const std::string& s) {
     return o;
 }
 // 生成作业 Word 文档：教辅风格——居中标题、姓名/班级/日期/用时/得分栏、
-// 按题型分组、连续编号 + 答题横线、题目双栏、末尾另起一页参考答案。
-static std::string BuildHomeworkDocx(int count, const std::string& types, int max, bool exact) {
+// 按题型分组、连续编号 + 答题横线、题目双栏；withAnswers=true 时末尾另起一页附参考答案。
+static std::string BuildHomeworkDocx(int count, const std::string& types, int max,
+                                     bool exact, bool withAnswers) {
     std::vector<Question> qs;
     qs.reserve(count);
     for (int i = 0; i < count; ++i) qs.push_back(MakeHomeworkQuestion(types, max, exact));
@@ -625,33 +626,43 @@ static std::string BuildHomeworkDocx(int count, const std::string& types, int ma
                    "<w:t xml:space=\"preserve\">" + XmlEsc(line) + "</w:t></w:r></w:p>";
         }
     }
-    // 第 2 节（双栏）结束：连续分节
-    doc += "<w:p><w:pPr><w:sectPr><w:type w:val=\"continuous\"/>"
-           "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
-           "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
-           "<w:cols w:num=\"2\" w:space=\"425\"/></w:sectPr></w:pPr></w:p>";
-    // 参考答案（第 3 节，单栏，另起一页）
-    doc += "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"120\"/></w:pPr>"
-           "<w:r><w:rPr><w:rFonts w:eastAsia=\"微软雅黑\"/><w:b/><w:sz w:val=\"32\"/></w:rPr>"
-           "<w:t>参考答案</w:t></w:r></w:p>";
-    std::string ansLine; int perLine = 0;
-    auto flushAns = [&]() {
-        if (ansLine.empty()) return;
-        doc += "<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr>"
-               "<w:r><w:rPr><w:sz w:val=\"20\"/></w:rPr>"
-               "<w:t xml:space=\"preserve\">" + XmlEsc(ansLine) + "</w:t></w:r></w:p>";
-        ansLine.clear();
-    };
-    for (size_t i = 0; i < qs.size(); ++i) {
-        std::string item = std::to_string(i + 1) + ". " + FormatNumber(qs[i].da);
-        ansLine += (ansLine.empty() ? "" : "　　") + item;
-        if (++perLine >= 8) { flushAns(); perLine = 0; }
+    if (withAnswers) {
+        // 第 2 节（双栏）结束：连续分节
+        doc += "<w:p><w:pPr><w:sectPr><w:type w:val=\"continuous\"/>"
+               "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
+               "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
+               "<w:cols w:num=\"2\" w:space=\"425\"/></w:sectPr></w:pPr></w:p>";
+        // 参考答案（第 3 节，单栏，另起一页）
+        doc += "<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"120\"/></w:pPr>"
+               "<w:r><w:rPr><w:rFonts w:eastAsia=\"微软雅黑\"/><w:b/><w:sz w:val=\"32\"/></w:rPr>"
+               "<w:t>参考答案</w:t></w:r></w:p>";
+        std::string ansLine; int perLine = 0;
+        auto flushAns = [&]() {
+            if (ansLine.empty()) return;
+            doc += "<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr>"
+                   "<w:r><w:rPr><w:sz w:val=\"20\"/></w:rPr>"
+                   "<w:t xml:space=\"preserve\">" + XmlEsc(ansLine) + "</w:t></w:r></w:p>";
+            ansLine.clear();
+        };
+        for (size_t i = 0; i < qs.size(); ++i) {
+            std::string item = std::to_string(i + 1) + ". " + FormatNumber(qs[i].da);
+            ansLine += (ansLine.empty() ? "" : "　　") + item;
+            if (++perLine >= 8) { flushAns(); perLine = 0; }
+        }
+        flushAns();
+        // 第 3 节（单栏，答案页）
+        doc += "<w:sectPr><w:type w:val=\"nextPage\"/>"
+               "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
+               "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
+               "<w:cols w:num=\"1\"/></w:sectPr>";
+    } else {
+        // 无答案：文档以双栏题目区结束，不另起空页
+        doc += "<w:sectPr>"
+               "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
+               "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
+               "<w:cols w:num=\"2\" w:space=\"425\"/></w:sectPr>";
     }
-    flushAns();
-    doc += "<w:sectPr><w:type w:val=\"nextPage\"/>"
-           "<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
-           "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>"
-           "<w:cols w:num=\"1\"/></w:sectPr></w:body></w:document>";
+    doc += "</w:body></w:document>";
 
     std::vector<ZipPart> parts;
     parts.push_back({ "[Content_Types].xml",
@@ -685,13 +696,14 @@ static std::string BuildHomeworkDocx(int count, const std::string& types, int ma
 }
 
 // 生成作业：数量、题型、数据范围由前端选项卡传入（全部在 C++ 出题）
-static void GenerateHomework(int count, const std::string& types, int max, bool exact) {
+static void GenerateHomework(int count, const std::string& types, int max,
+                             bool exact, bool withAnswers) {
     if (count < 1) count = 1;
     if (count > 500) count = 500;
     std::string dir = DataDir("resources");
     EnsureDir(dir);
     std::string path = dir + "/HomeWork.docx";
-    std::string content = BuildHomeworkDocx(count, types, max, exact);
+    std::string content = BuildHomeworkDocx(count, types, max, exact, withAnswers);
     std::ofstream f(fs::path(Utf8ToWide(path)), std::ios::binary | std::ios::trunc);
     if (f) {
         f.write(content.data(), (std::streamsize)content.size());
@@ -699,7 +711,8 @@ static void GenerateHomework(int count, const std::string& types, int max, bool 
         Log("文件已成功写入 resources/HomeWork.docx");
         Log("别急！！！在开了在开了！！！");
         Log("作业参数：数量 " + std::to_string(count) + "，题型 " + types +
-            "，数据范围 1-" + std::to_string(max) + (exact ? "，除法整除模式" : ""));
+            "，数据范围 1-" + std::to_string(max) + (exact ? "，除法整除模式" : "") +
+            (withAnswers ? "，含参考答案" : "，无参考答案"));
         OpenWithShell(path);
         RenderToast("已生成 " + std::to_string(count) + " 道题到 HomeWork.docx");
     } else {
@@ -989,7 +1002,8 @@ static void HandleMessage(const std::string& json) {
             GenerateHomework(ExtractInt(json, "count", 100),
                              ExtractStr(json, "types"),
                              ExtractInt(json, "max", 50),
-                             ExtractInt(json, "exact", 0) != 0);
+                             ExtractInt(json, "exact", 0) != 0,
+                             ExtractInt(json, "answers", 1) != 0);
         } else if (name == "testSubmit") {
             if (!g.testActive) return;
             double val = std::atof(ExtractStr(json, "answer").c_str());
