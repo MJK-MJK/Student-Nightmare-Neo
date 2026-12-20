@@ -35,7 +35,7 @@
 
 **个性化**：可切换 dark / light / green / blue 多套主题；选择 auto 时跟随系统明暗主题（读取 Windows 的 `AppsUseLightTheme` 注册表项），且在程序运行时切换系统主题会实时同步（监听 `WM_SETTINGCHANGE` 广播）。主页主题按钮只在 auto → light → dark 间循环，green / blue 在设置页选择。
 
-**其他**：设置中的"更新"会打开项目 GitHub 仓库；"帮助"在软件界面内直接渲染 `resources/Help.md`（Markdown）；"鸣谢"播放 `Thanks.mp4`；"关于"显示版本信息。
+**其他**：设置中的"更新"会打开项目 GitHub Releases 页面；"帮助"在软件界面内直接渲染 `resources/Help.md`（Markdown）；"鸣谢"播放 `Thanks.mp4`；"关于"显示版本信息。
 
 ## 运行
 
@@ -113,7 +113,7 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 - 程序仅支持 Windows，且依赖 WebView2 Runtime。
 - "游戏"模块尚未实现，属于开发中的占位功能。
 - 中文输入在部分输入法下可能异常，建议在"人工智能"模块使用英文输入法。
-- 完全离线，更新链接指向 GitHub 仓库，部分地区可能无法访问。
+- 完全离线，更新链接指向 GitHub Releases 页面，部分地区可能无法访问。
 
 ## 作者与许可
 

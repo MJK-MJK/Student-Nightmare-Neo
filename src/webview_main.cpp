@@ -1259,7 +1259,7 @@ static void HandleMessage(const std::string& json) {
             if (target == "help") Log("收到旧版 open help 请求，忽略（帮助已在软件内渲染）");
             else if (target == "thanks") OpenWithShell(DataDir("resources") + "/Thanks.mp4");
             else if (target == "update")
-                OpenWithShell("https://github.com/MJK-MJK/Student-Nightmare-Neo");
+                OpenWithShell("https://github.com/MJK-MJK/Student-Nightmare-Neo/releases");
             else if (target == "author")
                 OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
         }
