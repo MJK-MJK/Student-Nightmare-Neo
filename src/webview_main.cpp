@@ -705,7 +705,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
-    return DefWindowProcA(h, m, w, l);
+    return DefWindowProcW(h, m, w, l);
 }
 
 // ---------- 入口 ----------
@@ -737,14 +737,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         }
     }
 
-    WNDCLASSA wc = {};
+    WNDCLASSW wc = {};
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInst;
-    wc.lpszClassName = "StudentNightmareWebView";
+    wc.lpszClassName = L"StudentNightmareWebView";
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-    if (!RegisterClassA(&wc)) { Log("窗口类注册失败"); return 1; }
+    if (!RegisterClassW(&wc)) { Log("窗口类注册失败"); return 1; }
 
-    g_hwnd = CreateWindowA("StudentNightmareWebView", "Student-Nightmare · 学生练习",
+    std::wstring title = Utf8ToWide("Student-Nightmare · 学生练习");
+    g_hwnd = CreateWindowW(L"StudentNightmareWebView", title.c_str(),
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1040, 720,
         nullptr, nullptr, hInst, nullptr);
     if (!g_hwnd) { Log("窗口创建失败"); return 1; }
@@ -759,9 +760,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     }
 
     MSG msg;
-    while (GetMessageA(&msg, nullptr, 0, 0)) {
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        DispatchMessageW(&msg);
     }
 
     if (g_controller) g_controller->Release();
