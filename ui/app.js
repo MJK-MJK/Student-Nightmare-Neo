@@ -133,6 +133,19 @@
             case 'page':
                 go(m.page);
                 break;
+            case 'settings':
+                // 从 data.dat 恢复用户设置：主题 + 作业偏好
+                if (m.theme) applyTheme(m.theme);
+                if (typeof m.hwCount === 'number') { $('hw-count').value = m.hwCount; }
+                if (typeof m.hwTypes === 'string' && m.hwTypes) {
+                    document.querySelectorAll('.hw-types input').forEach(function (c) {
+                        c.checked = m.hwTypes.indexOf(c.value) !== -1;
+                    });
+                }
+                if (typeof m.hwMax === 'number') { $('hw-max').value = m.hwMax; syncRange(); }
+                if (typeof m.hwExact === 'boolean') { $('hw-exact').checked = m.hwExact; }
+                if (typeof m.hwAnswers === 'boolean') { $('hw-answers').checked = m.hwAnswers; }
+                break;
             case 'theme':
                 if (m.system) {
                     window.__sysTheme = m.system;

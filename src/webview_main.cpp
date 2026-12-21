@@ -415,17 +415,24 @@ struct GameState {
     std::string testLevel = "Lv1"; // 进入测试时锁定的等级，整场出题与等级显示都以它为准
     Question testQ;
     bool testActive = false;
+    // 用户设置（与进度一起集中存进 data.dat，重启后恢复）
+    std::string theme = "auto";       // auto/light/dark/green/blue
+    int hwCount = 100;                // 作业题目数量
+    std::string hwTypes = "+-*/";     // 作业题型
+    int hwMax = 50;                   // 作业数字范围（难度）
+    bool hwExact = false;             // 除法仅出整除题
+    bool hwAnswers = true;            // 附带参考答案
 };
 static GameState g;
 
-// ---------- 进度持久化（高精度加密 + 校验的二进制存档）----------
-// 积分与大闯关正确题数都是用户进度数据，与「每次启动覆盖」的日志分开保存。
-// 两者都用 64 位高精度整数存储与运算，避免累计加减时的整数溢出。
-// 存档 score.dat 为固定 32 字节二进制：
-//   magic + version + 积分密文(2×32 位半字) + 正确题数密文(2×32 位半字) + 64 位 FNV-1a 校验和。
-// 每个值先提升为 uint64_t，再拆成高/低两个 32 位半字分别做可逆混淆（同一套算法/密钥）；
-// 半字运算全部在无符号域进行并按 2^32 显式取模（标准定义的行为，不是有符号溢出）。
-// 直接改字节或用记事本编辑都会破坏校验，从而被识别为篡改并回退到初始值。
+// ---------- 统一用户数据存储 data.dat（加密 + 校验，可扩展）----------
+// 所有用户设置与进度集中保存在单个文件 data.dat：积分、大闯关正确题数（等级依据）、
+// 界面主题、作业偏好（数量/题型/难度/整除/答案）。与「每次启动覆盖」的日志分开保存。
+// 整数用 64 位高精度存储与运算，避免累计加减时的整数溢出。
+// 文件格式（小端）：magic("SNDT") + version + count + 记录×count + 64 位 FNV-1a 校验。
+// 每条记录：[key:1][type:1][len:4][payload:len]；int 用高低半字混淆，字符串用按位置派生的流异或。
+// 校验覆盖全部记录字节，直接改字节或用记事本编辑都会被识别为篡改并回退到默认值。
+// 新增设置只需加一个 key 与读写分支，无需改文件格式。
 // 说明：这是防「随意更改」的轻量保护，不是用于对抗逆向工程的强加密。
 static const uint32_t SCORE_MAGIC = 0x534E524Bu; // "SNRK" 文件标识
 static const uint32_t SCORE_VERSION = 3u; // v3：积分 + 大闯关正确题数（同一存档、同一加密方式）
@@ -470,25 +477,111 @@ static uint64_t Fnv1a64(const uint8_t* p, size_t n) {
     return h;
 }
 
-static std::string ScorePath() {
-    return RootDir() + "/score.dat";
+static std::string DataPath() {
+    return RootDir() + "/data.dat";
 }
-// 进度：积分 g.score 与大闯关正确题数 g.challengeCorrect 一起读写。
-// 返回 true 表示成功载入（调用方保留初值 0 即可）。
-static bool LoadProgress() {
+
+// ---------- data.dat 记录型存档 ----------
+// 键：一个字节的枚举；类型：0=64 位整数，1=字符串。
+// 每条记录： [key:1][type:1][len:4][payload:len]
+// 文件整体： magic(4) + version(4) + count(4) + 记录×count + FNV-1a 校验(8)
+static const uint32_t DATA_MAGIC = 0x54444E53u; // "SNDT"
+static const uint32_t DATA_VERSION = 1u;
+enum DataKey : uint8_t {
+    DK_SCORE = 1,
+    DK_CORRECT = 2,
+    DK_THEME = 3,
+    DK_HW_COUNT = 4,
+    DK_HW_TYPES = 5,
+    DK_HW_MAX = 6,
+    DK_HW_EXACT = 7,
+    DK_HW_ANSWERS = 8
+};
+enum DataType : uint8_t { DT_INT = 0, DT_STR = 1 };
+
+static void PutU32(std::string& s, uint32_t v) {
+    s.push_back((char)(v & 0xFF));
+    s.push_back((char)((v >> 8) & 0xFF));
+    s.push_back((char)((v >> 16) & 0xFF));
+    s.push_back((char)((v >> 24) & 0xFF));
+}
+static uint32_t GetU32(const std::string& s, size_t p) {
+    if (p + 4 > s.size()) return 0;
+    return (uint32_t)(uint8_t)s[p] | ((uint32_t)(uint8_t)s[p + 1] << 8) |
+           ((uint32_t)(uint8_t)s[p + 2] << 16) | ((uint32_t)(uint8_t)s[p + 3] << 24);
+}
+
+// 字符串按位置派生流异或：对称可逆，避免明文直读；整体仍受 FNV 校验保护
+static std::string StrObfuscate(const std::string& in) {
+    std::string out(in.size(), 0);
+    for (size_t i = 0; i < in.size(); ++i) {
+        uint32_t k = MixHalf((uint32_t)i ^ SCORE_KEY_A, SCORE_KEY_C);
+        out[i] = (char)((uint8_t)in[i] ^ (uint8_t)(k & 0xFF) ^ (uint8_t)((k >> 11) & 0xFF));
+    }
+    return out;
+}
+
+static void AppendIntRec(std::string& rec, DataKey key, int64_t value) {
+    uint32_t lo = 0, hi = 0;
+    EncryptScore(value, lo, hi);
+    rec.push_back((char)key);
+    rec.push_back((char)DT_INT);
+    PutU32(rec, 8);
+    PutU32(rec, lo);
+    PutU32(rec, hi);
+}
+static void AppendStrRec(std::string& rec, DataKey key, const std::string& value) {
+    std::string enc = StrObfuscate(value);
+    rec.push_back((char)key);
+    rec.push_back((char)DT_STR);
+    PutU32(rec, (uint32_t)enc.size());
+    rec += enc;
+}
+
+// 把全部用户数据写入 data.dat（任何积分/设置变动都会调用，立即落盘）
+static void SaveData() {
+    std::string rec;
+    AppendIntRec(rec, DK_SCORE, g.score);
+    AppendIntRec(rec, DK_CORRECT, g.challengeCorrect);
+    AppendStrRec(rec, DK_THEME, g.theme);
+    AppendIntRec(rec, DK_HW_COUNT, g.hwCount);
+    AppendStrRec(rec, DK_HW_TYPES, g.hwTypes);
+    AppendIntRec(rec, DK_HW_MAX, g.hwMax);
+    AppendIntRec(rec, DK_HW_EXACT, g.hwExact ? 1 : 0);
+    AppendIntRec(rec, DK_HW_ANSWERS, g.hwAnswers ? 1 : 0);
+
+    const int REC_COUNT = 8;
+    std::string body;
+    PutU32(body, DATA_MAGIC);
+    PutU32(body, DATA_VERSION);
+    PutU32(body, REC_COUNT);
+    body += rec;
+    uint64_t check = Fnv1a64((const uint8_t*)body.data(), body.size());
+
+    std::ofstream f(fs::path(Utf8ToWide(DataPath())), std::ios::trunc | std::ios::binary);
+    if (f) {
+        f.write(body.data(), body.size());
+        f.write((const char*)&check, sizeof(check));
+        f.flush();
+    } else {
+        Log("警告：无法保存用户数据到 data.dat");
+    }
+}
+
+// 从旧 score.dat（v2/v3）或更旧的 score.txt 迁移积分与正确题数。
+// 返回 true 表示迁移成功；其余设置保持默认值。
+static bool MigrateLegacyScore() {
     std::error_code ec;
-    std::string path = ScorePath();
+    std::string path = RootDir() + "/score.dat";
     if (!fs::exists(fs::path(Utf8ToWide(path)), ec)) {
-        // 兼容旧版明文存档：首次升级时读取旧 score.txt，之后由 SaveProgress 写成加密格式
         std::string legacy = RootDir() + "/score.txt";
         if (fs::exists(fs::path(Utf8ToWide(legacy)), ec)) {
             std::ifstream lf(fs::path(Utf8ToWide(legacy)), std::ios::binary);
             std::string line;
             if (lf && std::getline(lf, line)) {
                 try {
-                    int64_t v = (int64_t)std::stoll(line);
-                    Log("已从旧版明文存档迁移积分: " + std::to_string(v));
-                    g.score = v;
+                    g.score = (int64_t)std::stoll(line);
+                    Log("已从旧版明文存档迁移积分: " + std::to_string(g.score));
                     return true;
                 } catch (...) {}
             }
@@ -499,58 +592,100 @@ static bool LoadProgress() {
     if (ec) return false;
     std::ifstream f(fs::path(Utf8ToWide(path)), std::ios::binary);
     if (!f) return false;
-
-    if (size == 32u) { // v3：积分 + 大闯关正确题数
+    if (size == 32u) {
         uint32_t w[6] = { 0, 0, 0, 0, 0, 0 };
         uint64_t check = 0;
         f.read((char*)w, sizeof(w));
         f.read((char*)&check, sizeof(check));
-        if (!f) { Log("进度存档长度异常，已重新开始"); return false; }
-        if (w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION) {
-            Log("进度存档格式不符，已重新开始"); return false;
-        }
-        if (Fnv1a64((const uint8_t*)w, 24) != check) {
-            Log("进度存档校验失败（疑似篡改），已重新开始"); return false;
+        if (!f || w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION ||
+            Fnv1a64((const uint8_t*)w, 24) != check) {
+            Log("旧积分存档校验失败，按初始值开始"); return false;
         }
         g.score = (int64_t)DecryptScore(w[2], w[3]);
         g.challengeCorrect = (int64_t)DecryptScore(w[4], w[5]);
+        Log("已从旧 score.dat 迁移积分与等级");
         return true;
     }
-    if (size == 24u) { // v2：仅积分的旧格式，正确题数按 0 计
+    if (size == 24u) {
         uint32_t w[4] = { 0, 0, 0, 0 };
         uint64_t check = 0;
         f.read((char*)w, sizeof(w));
         f.read((char*)&check, sizeof(check));
-        if (!f) { Log("进度存档长度异常，已重新开始"); return false; }
-        if (w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION_V2) {
-            Log("进度存档格式不符，已重新开始"); return false;
-        }
-        if (Fnv1a64((const uint8_t*)w, 16) != check) {
-            Log("进度存档校验失败（疑似篡改），已重新开始"); return false;
+        if (!f || w[0] != SCORE_MAGIC || w[1] != SCORE_VERSION_V2 ||
+            Fnv1a64((const uint8_t*)w, 16) != check) {
+            Log("旧积分存档校验失败，按初始值开始"); return false;
         }
         g.score = (int64_t)DecryptScore(w[2], w[3]);
         g.challengeCorrect = 0;
-        Log("已从旧版积分存档迁移，大闯关正确题数按 0 计");
+        Log("已从旧 score.dat 迁移积分，正确题数按 0 计");
         return true;
     }
-    Log("进度存档长度异常，已重新开始");
     return false;
 }
-static void SaveProgress() {
-    uint32_t w[6] = { 0, 0, 0, 0, 0, 0 };
-    w[0] = SCORE_MAGIC;
-    w[1] = SCORE_VERSION;
-    EncryptScore((int64_t)g.score, w[2], w[3]);
-    EncryptScore((int64_t)g.challengeCorrect, w[4], w[5]);
-    uint64_t check = Fnv1a64((const uint8_t*)w, 24);
-    std::ofstream f(fs::path(Utf8ToWide(ScorePath())), std::ios::trunc | std::ios::binary);
-    if (f) {
-        f.write((const char*)w, sizeof(w));
-        f.write((const char*)&check, sizeof(check));
-        f.flush();
-    } else {
-        Log("警告：无法保存进度到 score.dat");
+
+// 读取 data.dat。成功返回 true；文件不存在时尝试迁移旧存档。
+static bool LoadData() {
+    std::error_code ec;
+    std::string path = DataPath();
+    if (!fs::exists(fs::path(Utf8ToWide(path)), ec)) {
+        if (MigrateLegacyScore()) {
+            SaveData(); // 迁移后立即写成 data.dat，之后只认这个文件
+            // 迁移完成后删除旧存档，确保用户数据只集中存放在 data.dat
+            std::error_code rEc;
+            fs::remove(fs::path(Utf8ToWide(RootDir() + "/score.dat")), rEc);
+            fs::remove(fs::path(Utf8ToWide(RootDir() + "/score.txt")), rEc);
+            Log("旧存档已清理，用户数据现统一存放于 data.dat");
+            return true;
+        }
+        return false;
     }
+    uint64_t size = fs::file_size(fs::path(Utf8ToWide(path)), ec);
+    if (ec || size < 16u) { Log("用户数据存档长度异常，按初始值开始"); return false; }
+    std::ifstream f(fs::path(Utf8ToWide(path)), std::ios::binary);
+    if (!f) return false;
+    std::string body((size_t)size - 8, 0);
+    uint64_t check = 0;
+    f.read(&body[0], body.size());
+    f.read((char*)&check, sizeof(check));
+    if (!f) { Log("用户数据存档读取失败"); return false; }
+    if (GetU32(body, 0) != DATA_MAGIC || GetU32(body, 4) != DATA_VERSION) {
+        Log("用户数据存档格式不符，按初始值开始"); return false;
+    }
+    if (Fnv1a64((const uint8_t*)body.data(), body.size()) != check) {
+        Log("用户数据存档校验失败（疑似篡改），按初始值开始"); return false;
+    }
+    uint32_t count = GetU32(body, 8);
+    size_t p = 12;
+    for (uint32_t i = 0; i < count && p + 6 <= body.size(); ++i) {
+        uint8_t key = (uint8_t)body[p];
+        uint8_t type = (uint8_t)body[p + 1];
+        uint32_t len = GetU32(body, p + 2);
+        p += 6;
+        if (p + len > body.size()) break;
+        std::string payload = body.substr(p, len);
+        p += len;
+        if (type == DT_INT && len == 8) {
+            int64_t v = (int64_t)DecryptScore(GetU32(payload, 0), GetU32(payload, 4));
+            switch (key) {
+            case DK_SCORE: g.score = v; break;
+            case DK_CORRECT: g.challengeCorrect = v; break;
+            case DK_HW_COUNT: g.hwCount = (int)v; break;
+            case DK_HW_MAX: g.hwMax = (int)v; break;
+            case DK_HW_EXACT: g.hwExact = (v != 0); break;
+            case DK_HW_ANSWERS: g.hwAnswers = (v != 0); break;
+            default: break;
+            }
+        } else if (type == DT_STR) {
+            std::string v = StrObfuscate(payload);
+            if (key == DK_THEME) {
+                if (v == "auto" || v == "light" || v == "dark" || v == "green" || v == "blue")
+                    g.theme = v;
+            } else if (key == DK_HW_TYPES) {
+                if (!v.empty()) g.hwTypes = v;
+            }
+        }
+    }
+    return true;
 }
 
 // ---------- 原生能力 ----------
@@ -1017,8 +1152,17 @@ static void RenderPage(const std::string& page) {
 static void RenderToast(const std::string& text) {
     Render("{\"cmd\":\"toast\",\"text\":\"" + JsonEscape(text) + "\"}");
 }
+// 下发已保存的用户设置（主题 + 作业偏好），前端据此恢复界面状态
+static void RenderSettings() {
+    Render("{\"cmd\":\"settings\",\"theme\":\"" + JsonEscape(g.theme) +
+        "\",\"hwCount\":" + std::to_string(g.hwCount) +
+        ",\"hwTypes\":\"" + JsonEscape(g.hwTypes) + "\"" +
+        ",\"hwMax\":" + std::to_string(g.hwMax) +
+        ",\"hwExact\":" + std::string(g.hwExact ? "true" : "false") +
+        ",\"hwAnswers\":" + std::string(g.hwAnswers ? "true" : "false") + "}");
+}
 static void RenderScore() {
-    SaveProgress(); // 积分或正确题数变动都经过这里，变动后立即落盘（关闭程序或崩溃都不丢失）
+    SaveData(); // 积分或设置变动都经过这里，变动后立即落盘（关闭程序或崩溃都不丢失）
     if (!g_webview) return;
     int percent = 0;
     std::string tip;
@@ -1173,6 +1317,7 @@ static void HandleMessage(const std::string& json) {
     if (type == "log") {
         Log(ExtractStr(json, "text"));
     } else if (type == "ready") {
+        RenderSettings();   // 先恢复主题与作业偏好，再下发系统主题与积分
         PushSystemTheme();
         RenderScore();
     } else if (type == "action") {
@@ -1214,11 +1359,14 @@ static void HandleMessage(const std::string& json) {
             // 保留反馈约 900ms，再出下一题（与原程序一致）
             if (g_hwnd) SetTimer(g_hwnd, 3, 900, nullptr);
         } else if (name == "homeworkGenerate") {
-            GenerateHomework(ExtractInt(json, "count", 100),
-                             ExtractStr(json, "types"),
-                             ExtractInt(json, "max", 50),
-                             ExtractInt(json, "exact", 0) != 0,
-                             ExtractInt(json, "answers", 1) != 0);
+            // 记住作业偏好并落盘，下次启动自动恢复
+            g.hwCount = ExtractInt(json, "count", 100);
+            g.hwTypes = ExtractStr(json, "types");
+            g.hwMax = ExtractInt(json, "max", 50);
+            g.hwExact = ExtractInt(json, "exact", 0) != 0;
+            g.hwAnswers = ExtractInt(json, "answers", 1) != 0;
+            SaveData();
+            GenerateHomework(g.hwCount, g.hwTypes, g.hwMax, g.hwExact, g.hwAnswers);
         } else if (name == "homeworkSave") {
             SaveHomeworkAs();
         } else if (name == "testSubmit") {
@@ -1257,7 +1405,9 @@ static void HandleMessage(const std::string& json) {
         } else if (name == "smart") {
             SmartRun(ExtractStr(json, "input"));
         } else if (name == "theme") {
-            Log("主题切换: " + ExtractStr(json, "theme"));
+            g.theme = ExtractStr(json, "theme");
+            SaveData(); // 主题选择立即落盘
+            Log("主题切换: " + g.theme + "（已保存）");
         } else if (name == "open") {
             std::string target = ExtractStr(json, "target");
             if (target == "help") Log("收到旧版 open help 请求，忽略（帮助已在软件内渲染）");
@@ -1424,9 +1574,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 // ---------- 入口 ----------
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     InitLog();
-    LoadProgress();
-    Log("已读取积分: " + std::to_string(g.score) + "，大闯关正确题数: " +
-        std::to_string(g.challengeCorrect) + "，等级 " + Lv(g.challengeCorrect));
+    LoadData();
+    Log("已读取用户数据: 积分 " + std::to_string(g.score) + "，大闯关正确题数 " +
+        std::to_string(g.challengeCorrect) + "，等级 " + Lv(g.challengeCorrect) +
+        "，主题 " + g.theme);
     CoInitialize(nullptr);
     srand((unsigned)time(nullptr));
 
