@@ -388,9 +388,16 @@
             var k = btn.getAttribute('data-setting');
             if (k === 'about') action('page', { page: 'about' });
             else if (k === 'personalize') action('page', { page: 'personalize' });
-            else if (k === 'update') action('open', { target: 'update' });
+            else if (k === 'update') action('page', { page: 'update' });
             else if (k === 'help') action('page', { page: 'help' });
             else if (k === 'thanks') action('page', { page: 'thanks' });
+        });
+    });
+
+    // 更新二级页：Github 更新跳转 Releases（链接由 C++ open update 分支提供）
+    document.querySelectorAll('[data-open]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            action('open', { target: btn.getAttribute('data-open') });
         });
     });
 
@@ -403,9 +410,9 @@
     // ---------- 全局 Esc 返回 ----------
     document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
-        // 设置子页（关于/个性化/帮助/鸣谢）Esc 返回设置页，其余返回主页
+        // 设置子页（关于/个性化/更新/帮助/鸣谢）Esc 返回设置页，其余返回主页
         var p = window.__currentPage;
-        var target = (p === 'about' || p === 'personalize' || p === 'help' || p === 'thanks') ? 'settings' : 'home';
+        var target = (p === 'about' || p === 'personalize' || p === 'update' || p === 'help' || p === 'thanks') ? 'settings' : 'home';
         action('page', { page: target });
     });
 

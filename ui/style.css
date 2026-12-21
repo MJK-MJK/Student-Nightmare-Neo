@@ -287,6 +287,9 @@ code { background: color-mix(in srgb,var(--accent) 14%,transparent); color: var(
 .setting-item span { font-size: 22px; }
 .setting-item b { margin-left: auto; font-size: 20px; color: var(--text-dim); }
 .setting-item:hover { background: var(--surface-hover); transform: translateX(4px); }
+.setting-item.disabled { opacity: .45; cursor: not-allowed; }
+.setting-item.disabled:hover { background: var(--surface); transform: none; }
+.setting-item.disabled b { font-size: 13px; font-weight: 500; }
 
 /* 关于表 */
 .about-table { margin-top: 18px; }
