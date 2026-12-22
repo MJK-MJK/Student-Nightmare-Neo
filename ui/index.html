@@ -61,12 +61,12 @@
             <button class="card" data-go="smart">
                 <span class="card-icon">🧠</span>
                 <span class="card-title">人工智能</span>
-                <span class="card-desc">表达式计算器</span>
+                <span class="card-desc">AI 对话</span>
             </button>
             <button class="card" data-go="game">
                 <span class="card-icon">🎮</span>
                 <span class="card-title">游戏</span>
-                <span class="card-desc">敬请期待</span>
+                <span class="card-desc">赚积分 · 兑换游玩时长</span>
             </button>
         </div>
 
@@ -224,39 +224,301 @@
         </div>
     </section>
 
-    <!-- 智能 -->
+    <!-- 智能（AI 对话） -->
     <section class="page" id="page-smart">
         <header class="subbar">
             <button class="back-btn" data-back>‹ 返回</button>
             <h2>🧠 人工智能</h2>
             <div class="sub-score">输入 <b>Esc</b> 返回</div>
         </header>
-        <div class="center-stage">
-            <div class="panel">
-                <div class="panel-icon">🧮</div>
-                <h3>四则运算表达式</h3>
-                <p>输入如 <code>12+8</code>、<code>30/5</code> 的表达式，按回车计算。这里还藏着一些小彩蛋。</p>
-                <input type="text" class="answer-input" id="smart-input" placeholder="例如：12+8" autocomplete="off">
-                <div class="quiz-actions">
-                    <button class="btn primary" id="smart-run">计算</button>
+        <div class="center-stage smart-stage">
+            <!-- AI 对话面板 -->
+            <div class="smart-pane" id="smart-pane-chat">
+                <div class="chat-panel">
+                    <div class="chat-toolbar">
+                        <div class="chat-title">
+                            <span class="chat-avatar">🤖</span>
+                            <div><b>AI 助手</b><small id="ai-model-label">未选择模型</small></div>
+                        </div>
+                        <div class="chat-tools">
+                            <select id="ai-model-select" class="ai-select" title="切换当前模型"></select>
+                            <button type="button" class="smart-status" id="ai-status" title="点击配置 API">○ 未配置 API</button>
+                            <button type="button" class="btn ghost small" id="ai-settings-btn">⚙ 配置 API</button>
+                            <button type="button" class="btn ghost small" id="ai-clear-btn">🗑 清空</button>
+                        </div>
+                    </div>
+                    <div class="chat-messages" id="ai-messages">
+                        <div class="chat-welcome" id="ai-welcome">
+                            <div class="chat-welcome-icon">✨</div>
+                            <h4>你好，我是 AI 助手</h4>
+                            <p>点击右上角 <b>⚙ 配置 API</b> 填入 OpenAI API Key（或任意 OpenAI 兼容接口），即可开始多轮对话。</p>
+                            <p class="chat-welcome-tip">支持多轮对话与流式逐字输出，随时可中途停止、清空对话，或在右上角切换模型与配置。</p>
+                        </div>
+                    </div>
+                    <div class="chat-attach hidden" id="ai-attach"><span id="ai-attach-name"></span><button type="button" id="ai-attach-remove" title="移除图片">✕</button></div>
+                    <div class="chat-composer">
+                        <input type="file" id="ai-image-file" accept="image/*" class="hidden">
+                        <button type="button" class="btn ghost small ai-img-btn" id="ai-image-btn" title="附加图片（需模型支持图片输入）">🖼</button>
+                        <textarea id="ai-input" rows="2" placeholder="输入想问 AI 的问题，Enter 发送，Shift+Enter 换行" autocomplete="off"></textarea>
+                        <button type="button" class="btn primary" id="ai-send">发送</button>
+                    </div>
                 </div>
-                <div class="smart-result" id="smart-result"></div>
+            </div>
+
+            <!-- API 配置面板：对标 DSH 自定义模型 API -->
+            <div class="ai-config hidden" id="ai-config">
+                <div class="ai-config-head">
+                    <h3>⚙ 自定义模型 API</h3>
+                    <button type="button" class="btn ghost small" id="ai-config-cancel">✕ 关闭</button>
+                </div>
+                <p class="ai-config-desc">连接中转站、自部署服务或其他兼容 OpenAI 协议的接口，需填写 API 地址、密钥与模型。配置仅保存在本机 <code>data.dat</code>；对话内容仅发送至你填写的接口地址。</p>
+
+                <div class="ai-provider-bar">
+                    <label for="ai-provider-select">当前提供商</label>
+                    <select id="ai-provider-select" class="ai-select"></select>
+                    <button type="button" class="btn ghost small" id="ai-provider-add">＋ 新建提供商</button>
+                    <button type="button" class="btn ghost small" id="ai-provider-del">删除</button>
+                </div>
+                <div class="ai-presets">
+                    <span>快捷填充：</span>
+                    <button type="button" class="hw-preset" data-ai-preset="openai">OpenAI</button>
+                    <button type="button" class="hw-preset" data-ai-preset="deepseek">DeepSeek</button>
+                    <button type="button" class="hw-preset" data-ai-preset="ollama">本地 Ollama</button>
+                </div>
+
+                <div class="ai-grid">
+                    <div class="ai-field">
+                        <label for="ai-provider-id">Provider ID</label>
+                        <input type="text" id="ai-provider-id" placeholder="acme-gateway" spellcheck="false">
+                        <span class="ai-hint">以小写字母开头的标识，在请求中唯一标识该提供商</span>
+                    </div>
+                    <div class="ai-field">
+                        <label for="ai-provider-name">显示名称</label>
+                        <input type="text" id="ai-provider-name" placeholder="显示名称" spellcheck="false">
+                    </div>
+                    <div class="ai-field">
+                        <label for="ai-protocol">API 协议</label>
+                        <select id="ai-protocol" class="ai-select"><option value="openai-chat-completions">OpenAI Chat Completions</option></select>
+                    </div>
+                    <div class="ai-field">
+                        <label for="ai-base">API 地址</label>
+                        <input type="text" id="ai-base" value="https://api.openai.com/v1" placeholder="https://gateway.example/v1" spellcheck="false">
+                    </div>
+                </div>
+                <div class="ai-field">
+                    <label for="ai-key">API 密钥</label>
+                    <div class="ai-key-row">
+                        <input type="password" id="ai-key" placeholder="输入 API 密钥" autocomplete="off" spellcheck="false">
+                        <button type="button" class="btn ghost small" id="ai-key-toggle">显示</button>
+                    </div>
+                </div>
+
+                <div class="ai-models-head">
+                    <h4>模型</h4>
+                    <button type="button" class="btn ghost small" id="ai-fetch-models">获取可用模型</button>
+                </div>
+                <div class="ai-model-list" id="ai-model-list"></div>
+                <div class="ai-model-actions">
+                    <button type="button" class="btn ghost small" id="ai-model-add">＋ 添加模型</button>
+                </div>
+
+                <!-- 模型编辑子面板 -->
+                <div class="ai-model-editor hidden" id="ai-model-editor">
+                    <div class="ai-model-editor-head"><b id="ai-model-editor-title">添加模型</b><button type="button" class="btn ghost small" id="ai-model-editor-close">✕</button></div>
+                    <div class="ai-grid">
+                        <div class="ai-field">
+                            <label for="ai-model-id">模型 ID</label>
+                            <input type="text" id="ai-model-id" placeholder="qwen3.5-9b" spellcheck="false">
+                        </div>
+                        <div class="ai-field">
+                            <label for="ai-model-name">显示名称</label>
+                            <input type="text" id="ai-model-name" placeholder="qwen3.5-9b" spellcheck="false">
+                        </div>
+                        <div class="ai-field">
+                            <label for="ai-context">上下文窗口</label>
+                            <input type="number" id="ai-context" min="1024" max="20000000" step="1024" value="65536">
+                            <span class="ai-hint">token 数，对话历史按此上限自动裁减</span>
+                        </div>
+                        <div class="ai-field">
+                            <label for="ai-max-output">最大输出 token 数</label>
+                            <input type="number" id="ai-max-output" min="64" max="2000000" step="64" value="65536">
+                        </div>
+                    </div>
+                    <div class="ai-model-opts">
+                        <span class="ai-opt-label">输入类型</span>
+                        <label class="ai-check"><input type="checkbox" id="ai-input-text" checked><span>文本</span></label>
+                        <label class="ai-check"><input type="checkbox" id="ai-input-image"><span>图片</span></label>
+                        <label class="ai-switch" for="ai-reasoning">
+                            <input type="checkbox" id="ai-reasoning">
+                            <span class="ai-switch-track"><span class="ai-switch-thumb"></span></span>
+                            <span>推理等级<small>开启后请求附带 reasoning_effort</small></span>
+                        </label>
+                    </div>
+                    <div class="ai-config-actions">
+                        <button type="button" class="btn primary small" id="ai-model-save">确定</button>
+                        <button type="button" class="btn ghost small" id="ai-model-editor-cancel">取消</button>
+                    </div>
+                </div>
+
+                <!-- 自动发现可用模型 -->
+                <div class="ai-discovered hidden" id="ai-discovered">
+                    <div class="ai-models-head"><h4>接口返回的可用模型</h4><button type="button" class="btn ghost small" id="ai-discovered-close">收起</button></div>
+                    <div class="ai-discovered-list" id="ai-discovered-list"></div>
+                    <div class="ai-config-actions"><button type="button" class="btn primary small" id="ai-discovered-import">导入勾选模型</button></div>
+                </div>
+
+                <div class="ai-field">
+                    <label for="ai-prompt">系统提示词 <span class="hw-hint">可选</span></label>
+                    <textarea id="ai-prompt" rows="3" spellcheck="false">你是一位友善、耐心的AI助手，请用简洁清晰的中文回答问题。</textarea>
+                </div>
+                <div class="ai-config-actions">
+                    <button type="button" class="btn primary" id="ai-config-save">保存配置</button>
+                    <button type="button" class="btn ghost" id="ai-config-test">测试连接</button>
+                </div>
+                <div class="notice" id="ai-config-notice"></div>
             </div>
         </div>
     </section>
 
-    <!-- 游戏 -->
+    <!-- 游戏（虚线框分区：增加积分区 / 消耗积分区） -->
     <section class="page" id="page-game">
         <header class="subbar">
             <button class="back-btn" data-back>‹ 返回</button>
             <h2>🎮 游戏</h2>
+            <div class="sub-score">当前积分 <b id="game-score">0</b></div>
         </header>
         <div class="center-stage">
-            <div class="panel">
-                <div class="panel-icon">🚧</div>
-                <h3>正在建设中</h3>
-                <p>这个模块还没有完成，敬请期待后续更新。</p>
-                <button class="btn primary" data-back>返回主页</button>
+            <div class="game-zones">
+                <section class="game-zone" id="zone-earn">
+                    <div class="game-zone-head"><span class="game-zone-icon">＋</span><h3>增加积分区</h3></div>
+                    <p class="game-zone-desc">在这里玩小游戏可赚取积分</p>
+                    <div class="game-zone-list" id="zone-earn-list">
+                        <button type="button" class="game-entry" id="g24-entry" title="进入 24点 页面">
+                            <span class="game-entry-icon">🃏</span>
+                            <span class="game-entry-main">
+                                <b>24点</b>
+                                <small>四则运算凑 24 · 每题 +10 分</small>
+                            </span>
+                            <span class="game-entry-meta" id="g24-entry-meta">最高连胜 0</span>
+                            <b class="game-entry-arrow">›</b>
+                        </button>
+                    </div>
+                </section>
+                <section class="game-zone" id="zone-spend">
+                    <div class="game-zone-head"><span class="game-zone-icon">−</span><h3>消耗积分区</h3></div>
+                    <p class="game-zone-desc">用积分兑换游玩时长，1 积分 = 1 秒</p>
+                    <div class="game-zone-list" id="zone-spend-list">
+                        <button type="button" class="game-entry" id="snake-entry" title="进入 贪吃蛇 页面">
+                            <span class="game-entry-icon">🐍</span>
+                            <span class="game-entry-main">
+                                <b>贪吃蛇</b>
+                                <small>1 积分 = 1 秒 · 吃食物只记本局成绩</small>
+                            </span>
+                            <span class="game-entry-meta" id="snake-entry-meta">最高 0 分</span>
+                            <b class="game-entry-arrow">›</b>
+                        </button>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </section>
+
+    <!-- 24点（游戏区内的独立页面，同一窗口内切换） -->
+    <section class="page" id="page-game-24">
+        <header class="subbar">
+            <button class="back-btn" data-back="game">‹ 返回</button>
+            <h2>🃏 24点</h2>
+            <div class="sub-score">当前积分 <b id="g24-score">0</b></div>
+        </header>
+        <div class="center-stage">
+            <div class="game24-page">
+                <div class="g24-intro">
+                    <h2>用 + − × ÷ 和括号，把 4 张牌各用一次凑成 <em>24</em></h2>
+                    <p>不限时 · 答对 +10 分 · 用提示后 +5 分 · 答错与跳过均不扣分</p>
+                </div>
+
+                <div class="g24-stats-bar">
+                    <div class="g24-stat"><span>当前连胜</span><b id="g24-streak">0</b></div>
+                    <div class="g24-stat"><span>最高连胜</span><b id="g24-best">0</b></div>
+                    <div class="g24-stat"><span>累计解出</span><b id="g24-solved">0</b></div>
+                </div>
+
+                <div class="g24-table">
+                    <div class="g24-cards" id="g24-cards">
+                        <span class="g24-card"><i class="suit">♠</i><b>–</b><i class="suit corner">♠</i></span>
+                        <span class="g24-card"><i class="suit">♥</i><b>–</b><i class="suit corner">♥</i></span>
+                        <span class="g24-card"><i class="suit">♣</i><b>–</b><i class="suit corner">♣</i></span>
+                        <span class="g24-card"><i class="suit">♦</i><b>–</b><i class="suit corner">♦</i></span>
+                    </div>
+
+                    <div class="g24-feedback" id="g24-feedback"></div>
+                    <div class="g24-hint hidden" id="g24-hint"></div>
+
+                    <div class="g24-input-row">
+                        <input type="text" class="answer-input g24-input" id="g24-input"
+                               placeholder="例如：(3+3)*(8-4)" autocomplete="off" spellcheck="false">
+                        <button type="button" class="btn primary" id="g24-submit">提交</button>
+                    </div>
+
+                    <div class="g24-keys">
+                        <button type="button" class="g24-key" data-ins="(">(</button>
+                        <button type="button" class="g24-key" data-ins=")">)</button>
+                        <button type="button" class="g24-key" data-ins="+">+</button>
+                        <button type="button" class="g24-key" data-ins="-">−</button>
+                        <button type="button" class="g24-key" data-ins="*">×</button>
+                        <button type="button" class="g24-key" data-ins="/">÷</button>
+                        <button type="button" class="g24-key" data-ins="back">⌫</button>
+                        <button type="button" class="g24-key wide" data-ins="clear">清空</button>
+                    </div>
+
+                    <div class="g24-actions">
+                        <button type="button" class="btn ghost" id="g24-hint-btn">💡 提示（得分减半）</button>
+                        <button type="button" class="btn ghost" id="g24-skip">⏭ 跳过本题</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 贪吃蛇（消耗积分区独立页面，同一窗口内切换；1 积分 = 1 秒） -->
+    <section class="page" id="page-game-snake">
+        <header class="subbar">
+            <button class="back-btn" data-back="game">‹ 返回</button>
+            <h2>🐍 贪吃蛇</h2>
+            <div class="sub-score">当前积分 <b id="snake-score">0</b></div>
+        </header>
+        <div class="center-stage">
+            <div class="snake-page">
+                <div class="snake-intro">
+                    <h2>按 <em>1 积分 = 1 秒</em> 兑换游玩时长，积分耗尽即结束</h2>
+                    <p>方向键 / WASD 移动 · 空格暂停 · 吃食物只记本局成绩，不返还积分</p>
+                </div>
+
+                <div class="snake-stats-bar">
+                    <div class="snake-stat"><span>剩余时间</span><b id="snake-time">0s</b></div>
+                    <div class="snake-stat"><span>本局得分</span><b id="snake-score-val">0</b></div>
+                    <div class="snake-stat"><span>蛇身长度</span><b id="snake-len">3</b></div>
+                    <div class="snake-stat"><span>历史最佳</span><b id="snake-best">0</b></div>
+                </div>
+
+                <div class="snake-timebar"><div class="snake-timebar-fill" id="snake-timebar"></div></div>
+
+                <div class="snake-board" id="snake-board">
+                    <div class="snake-grid" id="snake-grid"></div>
+                    <div class="snake-overlay" id="snake-overlay">
+                        <div class="snake-overlay-card">
+                            <div class="snake-overlay-icon" id="snake-overlay-icon">🐍</div>
+                            <h3 id="snake-overlay-title">积分不足</h3>
+                            <p id="snake-overlay-desc">当前积分 ≤ 0，无法开始消耗积分的游戏。</p>
+                            <button type="button" class="btn primary" id="snake-overlay-btn">返回游戏页</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="snake-controls">
+                    <button type="button" class="btn ghost" id="snake-pause-btn">⏸ 暂停</button>
+                    <span class="snake-control-tip">暂停或离开页面立即停表，不后台扣费</span>
+                </div>
             </div>
         </div>
     </section>
