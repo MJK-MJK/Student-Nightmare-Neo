@@ -169,6 +169,8 @@ static void RenderSmart(const std::string& text);
 static void Render(const std::string& json);
 static void RenderGame24Meta();
 static void RenderSnakeMeta();
+static void SnakeClearResume();
+static void FsClearResume();
 
 // 等级：由大闯关累计正确题数决定（与积分解耦），升级阈值沿用原积分阈值，与原程序 Lv() 一致
 static std::string Lv(int64_t correctCount) {
@@ -408,7 +410,22 @@ static Question MakeHomeworkQuestion(const std::string& types, int max, bool exa
 }
 
 // ---------- 游戏状态 ----------
-static const int SNAKE_W = 20, SNAKE_H = 15; // 贪吃蛇棋盘列数/行数
+static const int SNAKE_W = 20, SNAKE_H = 15; // 经典贪吃蛇棋盘列数/行数
+static const int FS_W = 400, FS_H = 300;     // 跟随贪吃蛇自由活动区逻辑尺寸（SVG viewBox）
+
+// 24点点击合并式牌面：精确有理数（约分后分母恒为正），除法结果直接显示分数
+struct G24Tile { int64_t num = 0, den = 1; };
+struct G24Snapshot {
+    std::vector<G24Tile> tiles;
+    int selected = -1;
+    std::string op;
+};
+
+// 默认系统提示词（面向学生学习辅导）；保留旧版文本仅用于读档自动升级
+static const char* AI_PROMPT_DEFAULT = "你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。";
+static const char* AI_PROMPT_V2 = "你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；数学公式用 LaTeX（行内 $...$、块级 $$...$$）书写，重点用 Markdown 标注。遇到不确定的内容请如实说明，不编造答案。";
+static const char* AI_PROMPT_LEGACY = "你是一位友善、耐心的AI助手，请用简洁清晰的中文回答问题。";
+
 struct GameState {
     int64_t score = 0; // 高精度积分，避免累计加减分溢出
     int64_t challengeCorrect = 0; // 大闯关累计正确题数（决定等级，只增不减）
@@ -432,7 +449,7 @@ struct GameState {
     std::string aiKey = "";                           // API Key
     std::string aiBase = "https://api.openai.com/v1"; // API Base URL
     std::string aiModel = "gpt-4o-mini";              // 模型名
-    std::string aiPrompt = "你是一位友善、耐心的AI助手，请用简洁清晰的中文回答问题。"; // 系统提示词
+    std::string aiPrompt = AI_PROMPT_DEFAULT; // 系统提示词
     std::string aiExtra = "";                         // 扩展配置（base64 编码的 Provider/模型 JSON）
     // 24点（增加积分区首发小游戏；记录独立存 game_saves/game24.dat）
     int g24Cards[4] = { 1, 2, 3, 4 };
@@ -441,7 +458,11 @@ struct GameState {
     int64_t g24Solved = 0;      // 累计解出题数
     bool g24HintUsed = false;   // 本题是否使用过提示（得分减半）
     std::string g24Hint;        // 本题提示（首步运算）
-    bool g24Active = false;     // 24点面板是否展开
+    bool g24Active = false;     // 24点页面是否打开
+    std::vector<G24Tile> g24Tiles;        // 当前牌面（合并后数量递减）
+    int g24Selected = -1;                 // 已点选的第一张牌下标
+    std::string g24Op;                    // 已点选的运算符（+ − × ÷）
+    std::vector<G24Snapshot> g24History;  // 撤回栈（保存每步操作前的快照）
     // 贪吃蛇（消耗积分区首发小游戏；1 积分 = 1 秒；记录独立存 game_saves/gamesnake.dat）
     std::vector<std::pair<int, int>> snakeBody; // [0] 为蛇头
     std::pair<int, int> snakeFood = { -1, -1 };
@@ -459,6 +480,29 @@ struct GameState {
     bool snakePaused = false;   // 本局暂停中（停表）
     bool snakeOver = false;     // 本局已结算
     std::string snakeOverReason;
+    std::string snakeResumeData; // 未死亡残局（序列化后存 game_saves/gamesnake.dat，空表示无残局）
+    // 跟随贪吃蛇（消耗积分区第二款；鼠标引导自由移动；1 积分 = 1 秒；残局存 game_saves/gamesnakemouse.dat）
+    std::vector<std::pair<double, double>> fsTrail; // 蛇头轨迹（[0] 为蛇头）
+    std::vector<std::pair<double, double>> fsBody;  // 按弧长采样的蛇身节点（[0] 为蛇头）
+    std::pair<double, double> fsTarget = { FS_W / 2.0, FS_H / 2.0 };
+    std::pair<double, double> fsDir = { 1.0, 0.0 }; // 恒定前进方向（单位向量，永不停止）
+    bool fsTurningBack = false;    // 越过鼠标后锁定一侧完成半圈掉头（不被鼠标抖动打断）
+    double fsTurnAcc = 0.0;        // 本次掉头已累计转角
+    int fsTurnSide = 1;            // 掉头旋转侧（+1 / -1，一旦锁定不再改变）
+    std::pair<double, double> fsFood = { -1, -1 };
+    int fsScore = 0;            // 本局吃到的食物数（不返还积分）
+    int fsBodyLen = 4;          // 目标蛇身节点数（初始 4 节，吃到食物后每颗 +1，不设上限）
+    int fsAccMs = 0;            // 整秒扣费累加毫秒
+    int64_t fsSpentSec = 0;     // 本局已消耗积分/秒数
+    int64_t fsStartScore = 0;   // 本局开局积分（时间条比例）
+    int64_t fsBestScore = 0;    // 历史最高本局得分
+    int64_t fsBestLen = 0;      // 历史最长蛇身
+    int64_t fsGames = 0;        // 累计开局数
+    bool fsActive = false;
+    bool fsPaused = false;
+    bool fsOver = false;
+    std::string fsOverReason;
+    std::string fsResumeData;   // 未结束残局（空表示无残局）
 };
 static GameState g;
 
@@ -742,6 +786,11 @@ static bool LoadData() {
                 g.aiExtra = v;
             }
         }
+    }
+    // 旧版默认提示词自动升级为学习辅导版并立即落盘；用户自定义内容保持原样
+    if (g.aiPrompt == AI_PROMPT_LEGACY || g.aiPrompt == AI_PROMPT_V2) {
+        g.aiPrompt = AI_PROMPT_DEFAULT;
+        SaveData();
     }
     return true;
 }
@@ -1226,6 +1275,10 @@ static void RenderSettings() {
 }
 static void RenderScore() {
     SaveData(); // 积分或设置变动都经过这里，变动后立即落盘（关闭程序或崩溃都不丢失）
+    if (g.score <= 0) {
+        if (!g.snakeResumeData.empty()) SnakeClearResume(); // 无积分则残局作废
+        if (!g.fsResumeData.empty()) FsClearResume();
+    }
     if (!g_webview) return;
     int percent = 0;
     std::string tip;
@@ -1340,6 +1393,21 @@ static int ExtractInt(const std::string& json, const std::string& key, int def) 
         if (v > 10000000) break;
     }
     return (int)(neg ? -v : v);
+}
+static double ExtractDouble(const std::string& json, const std::string& key, double def) {
+    std::string pat = "\"" + key + "\"";
+    size_t p = json.find(pat);
+    if (p == std::string::npos) return def;
+    p = json.find(':', p + pat.size());
+    if (p == std::string::npos) return def;
+    ++p;
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) ++p;
+    if (p >= json.size()) return def;
+    try {
+        size_t used = 0;
+        double v = std::stod(json.substr(p), &used);
+        return used > 0 ? v : def;
+    } catch (...) { return def; }
 }
 
 // ---------- AI HTTP 代发桥（WinHTTP） ----------
@@ -1760,11 +1828,52 @@ static bool Eval24Expr(const std::string& raw, const int cards[4], double& resul
     if (!Same24Cards(ev.nums, cards)) { why = "必须用完且仅用一次这 4 张牌"; return false; }
     return true;
 }
-static void RenderGame24(const std::string& feedback, bool ok, const std::string& hint) {
-    std::string cards = "[";
-    for (int i = 0; i < 4; ++i) { if (i) cards += ","; cards += std::to_string(g.g24Cards[i]); }
-    cards += "]";
-    Render("{\"cmd\":\"game24\",\"cards\":" + cards +
+// ---------- 24点：点击牌 → 点运算符 → 点牌，两张合一（精确分数运算） ----------
+static int64_t G24Gcd(int64_t a, int64_t b) {
+    if (a < 0) a = -a;
+    if (b < 0) b = -b;
+    while (b) { int64_t t = a % b; a = b; b = t; }
+    return a ? a : 1;
+}
+static G24Tile G24Reduce(int64_t n, int64_t d) {
+    if (d < 0) { n = -n; d = -d; }
+    int64_t g = G24Gcd(n, d);
+    return { n / g, d / g };
+}
+static std::string G24TileText(const G24Tile& t) {
+    return t.den == 1 ? std::to_string(t.num) : (std::to_string(t.num) + "/" + std::to_string(t.den));
+}
+static std::string G24NormOp(const std::string& op) {
+    if (op == "+") return "+";
+    if (op == "-" || op == "−") return "−";
+    if (op == "*" || op == "×") return "×";
+    if (op == "/" || op == "÷") return "÷";
+    return "";
+}
+static bool G24Combine(const G24Tile& a, const G24Tile& b, const std::string& op, G24Tile& out, std::string& why) {
+    if (op == "+") out = G24Reduce(a.num * b.den + b.num * a.den, a.den * b.den);
+    else if (op == "−") out = G24Reduce(a.num * b.den - b.num * a.den, a.den * b.den);
+    else if (op == "×") out = G24Reduce(a.num * b.num, a.den * b.den);
+    else if (op == "÷") {
+        if (b.num == 0) { why = "不能除以 0"; return false; }
+        out = G24Reduce(a.num * b.den, a.den * b.num);
+    } else { why = "未知运算符"; return false; }
+    return true;
+}
+static void RenderGame24(const std::string& feedback, bool ok, const std::string& hint, bool deal = false) {
+    std::string tiles = "[";
+    for (size_t i = 0; i < g.g24Tiles.size(); ++i) {
+        if (i) tiles += ",";
+        tiles += "{\"n\":" + std::to_string(g.g24Tiles[i].num) +
+            ",\"d\":" + std::to_string(g.g24Tiles[i].den) +
+            ",\"t\":\"" + G24TileText(g.g24Tiles[i]) + "\"}";
+    }
+    tiles += "]";
+    Render("{\"cmd\":\"game24\",\"tiles\":" + tiles +
+        ",\"selected\":" + std::to_string(g.g24Selected) +
+        ",\"op\":\"" + JsonEscape(g.g24Op) + "\"" +
+        ",\"canSubmit\":" + std::string(g.g24Tiles.size() == 1 ? "true" : "false") +
+        ",\"deal\":" + std::string(deal ? "true" : "false") +
         ",\"streak\":" + std::to_string(g.g24Streak) +
         ",\"bestStreak\":" + std::to_string(g.g24BestStreak) +
         ",\"solved\":" + std::to_string(g.g24Solved) +
@@ -1777,41 +1886,222 @@ static void RenderGame24Meta() {
     Render("{\"cmd\":\"game24Meta\",\"bestStreak\":" + std::to_string(g.g24BestStreak) +
         ",\"solved\":" + std::to_string(g.g24Solved) + "}");
 }
+static void G24PushHistory() {
+    g.g24History.push_back({ g.g24Tiles, g.g24Selected, g.g24Op });
+    if (g.g24History.size() > 100) g.g24History.erase(g.g24History.begin());
+}
+static void Game24InitTiles() {
+    g.g24Tiles.clear();
+    for (int i = 0; i < 4; ++i) g.g24Tiles.push_back({ g.g24Cards[i], 1 });
+    g.g24Selected = -1;
+    g.g24Op.clear();
+    g.g24History.clear();
+}
+// 点牌：选第一张 / 换第一张 / 与运算符配对后合并两张牌
+static void Game24Pick(int idx) {
+    if (!g.g24Active || idx < 0 || idx >= (int)g.g24Tiles.size()) return;
+    if (g.g24Selected == -1 || g.g24Op.empty()) {
+        G24PushHistory();
+        g.g24Selected = (g.g24Selected == idx) ? -1 : idx; // 再次点击同一张牌取消选中
+        g.g24Op.clear();
+        RenderGame24("", false, g.g24Hint);
+        return;
+    }
+    int a = g.g24Selected, b = idx;
+    if (a == b) { RenderGame24("✗ 请点选另一张牌进行运算", false, g.g24Hint); return; }
+    G24Tile res;
+    std::string why;
+    if (!G24Combine(g.g24Tiles[a], g.g24Tiles[b], g.g24Op, res, why)) {
+        RenderGame24("✗ " + why, false, g.g24Hint);
+        return;
+    }
+    G24PushHistory();
+    int hi = std::max(a, b), lo = std::min(a, b);
+    g.g24Tiles.erase(g.g24Tiles.begin() + hi);
+    g.g24Tiles.erase(g.g24Tiles.begin() + lo);
+    g.g24Tiles.insert(g.g24Tiles.begin() + lo, res);
+    g.g24Selected = -1;
+    g.g24Op.clear();
+    // 不显示计算过程；合并结果直接在结果牌上呈现
+    RenderGame24(g.g24Tiles.size() == 1 ? "已合并为 1 张，点「提交」判定" : "", false, g.g24Hint);
+}
+static void Game24SetOp(const std::string& rawOp) {
+    if (!g.g24Active) return;
+    std::string op = G24NormOp(rawOp);
+    if (op.empty()) return;
+    if (g.g24Selected < 0 || g.g24Selected >= (int)g.g24Tiles.size()) {
+        RenderGame24("✗ 请先点选第一张牌", false, g.g24Hint);
+        return;
+    }
+    G24PushHistory();
+    g.g24Op = op;
+    RenderGame24("", false, g.g24Hint);
+}
+static void Game24Undo() {
+    if (!g.g24Active) return;
+    if (g.g24History.empty()) { RenderGame24("没有可撤回的操作", false, g.g24Hint); return; }
+    G24Snapshot s = g.g24History.back();
+    g.g24History.pop_back();
+    g.g24Tiles = s.tiles; g.g24Selected = s.selected; g.g24Op = s.op;
+    RenderGame24("已撤回上一步", false, g.g24Hint);
+}
+static void Game24Reset() {
+    if (!g.g24Active) return;
+    Game24InitTiles();
+    RenderGame24("已复位到初始牌面", false, g.g24Hint);
+}
+static bool Game24IsSolved() {
+    // 用 num == 24 * den 判定，兼容尚未约分的有理数结果
+    return g.g24Tiles.size() == 1 && g.g24Tiles[0].num == 24 * g.g24Tiles[0].den;
+}
 static void Game24NewRound(const std::string& feedback, bool ok) {
     std::string firstOp;
     Make24Cards(g.g24Cards, firstOp);
     g.g24Hint = "";
     g.g24HintUsed = false;
-    RenderGame24(feedback, ok, "");
+    Game24InitTiles();
+    RenderGame24(feedback, ok, "", true); // 仅新一局发牌时播放入场动效
 }
 
 // ---------- 贪吃蛇：消耗积分区首发，按 1 积分 = 1 秒扣费 ----------
 // 逻辑、碰撞、扣费与存档全在 C++；前端只按 snake 指令增量渲染棋盘。
-// 存档 game_saves/gamesnake.dat 与 data.dat / game24.dat 完全同格式。
-enum SnakeKey : uint8_t { SNAKE_BEST_SCORE = 1, SNAKE_BEST_LEN = 2, SNAKE_GAMES = 3 };
+// 存档 game_saves/gamesnake.dat 与 data.dat / game24.dat 完全同格式；
+// 除历史纪录外，还以字符串记录保存「未死亡残局」，供退出/离开页面后恢复。
+enum SnakeKey : uint8_t {
+    SNAKE_BEST_SCORE = 1, SNAKE_BEST_LEN = 2, SNAKE_GAMES = 3,
+    SNAKE_RESUME = 20 // 字符串记录：未死亡残局序列化
+};
 static const int SNAKE_TIMER = 7; // 100ms：同时驱动步进与整秒扣费（避开 2/3/4/5/6）
 static const int SNAKE_TICK_MS = 100;
 
+static bool SnakeParseInt(const std::string& s, int64_t& out) {
+    if (s.empty()) return false;
+    try {
+        size_t pos = 0;
+        long long v = std::stoll(s, &pos);
+        if (pos != s.size()) return false;
+        out = (int64_t)v;
+        return true;
+    } catch (...) { return false; }
+}
+// 残局序列化：v1|dir|pendingDir|score|spentSec|startScore|stepAcc|secAcc|foodX|foodY|paused|x,y;x,y;...
+static std::string SnakeEncodeResume() {
+    std::string s = "1|" + std::to_string(g.snakeDir) + "|" + std::to_string(g.snakePendingDir) +
+        "|" + std::to_string(g.snakeScore) + "|" + std::to_string(g.snakeSpentSec) +
+        "|" + std::to_string(g.snakeStartScore) + "|" + std::to_string(g.snakeStepAcc) +
+        "|" + std::to_string(g.snakeSecAcc) + "|" + std::to_string(g.snakeFood.first) +
+        "|" + std::to_string(g.snakeFood.second) + "|" + (g.snakePaused ? "1" : "0") + "|";
+    for (size_t i = 0; i < g.snakeBody.size(); ++i) {
+        if (i) s += ";";
+        s += std::to_string(g.snakeBody[i].first) + "," + std::to_string(g.snakeBody[i].second);
+    }
+    return s;
+}
+struct SnakeResume {
+    int dir = 1, pendingDir = 1, score = 0, stepAcc = 0, secAcc = 0;
+    int64_t spentSec = 0, startScore = 0;
+    std::pair<int, int> food = { -1, -1 };
+    bool paused = false;
+    std::vector<std::pair<int, int>> body;
+};
+static bool SnakeDecodeResume(const std::string& raw, SnakeResume& r) {
+    std::vector<std::string> f;
+    size_t p = 0;
+    while (true) {
+        size_t q = raw.find('|', p);
+        if (q == std::string::npos) { f.push_back(raw.substr(p)); break; }
+        f.push_back(raw.substr(p, q - p)); p = q + 1;
+    }
+    if (f.size() != 12 || f[0] != "1") return false;
+    int64_t vDir, vPend, vScore, vSpent, vStart, vStepAcc, vSecAcc, vFx, vFy, vPaused;
+    if (!SnakeParseInt(f[1], vDir) || !SnakeParseInt(f[2], vPend) ||
+        !SnakeParseInt(f[3], vScore) || !SnakeParseInt(f[4], vSpent) ||
+        !SnakeParseInt(f[5], vStart) || !SnakeParseInt(f[6], vStepAcc) ||
+        !SnakeParseInt(f[7], vSecAcc) || !SnakeParseInt(f[8], vFx) ||
+        !SnakeParseInt(f[9], vFy) || !SnakeParseInt(f[10], vPaused)) return false;
+    if (vDir < 0 || vDir > 3 || vPend < 0 || vPend > 3) return false;
+    if (vScore < 0 || vScore > SNAKE_W * SNAKE_H || vSpent < 0 || vStart < 1) return false;
+    if (vStepAcc < 0 || vStepAcc >= 160 || vSecAcc < 0 || vSecAcc >= 1000) return false;
+    if (vPaused != 0 && vPaused != 1) return false;
+    if (vFx == -1 || vFy == -1) {
+        if (vFx != -1 || vFy != -1) return false;
+    } else if (vFx < 0 || vFx >= SNAKE_W || vFy < 0 || vFy >= SNAKE_H) return false;
+    size_t bp = 0;
+    if (f[11].empty()) return false;
+    while (bp <= f[11].size()) {
+        size_t q = f[11].find(';', bp);
+        std::string item = (q == std::string::npos) ? f[11].substr(bp) : f[11].substr(bp, q - bp);
+        size_t comma = item.find(',');
+        if (comma == std::string::npos) return false;
+        int64_t x, y;
+        if (!SnakeParseInt(item.substr(0, comma), x) || !SnakeParseInt(item.substr(comma + 1), y)) return false;
+        if (x < 0 || x >= SNAKE_W || y < 0 || y >= SNAKE_H) return false;
+        for (const auto& c : r.body) if (c.first == x && c.second == y) return false;
+        r.body.push_back({ (int)x, (int)y });
+        if (q == std::string::npos) break;
+        bp = q + 1;
+    }
+    if (r.body.size() > (size_t)(SNAKE_W * SNAKE_H)) return false;
+    for (size_t i = 1; i < r.body.size(); ++i) {
+        if (std::abs(r.body[i].first - r.body[i - 1].first) +
+            std::abs(r.body[i].second - r.body[i - 1].second) != 1) return false;
+    }
+    if (vFx >= 0) {
+        for (const auto& c : r.body) if (c.first == vFx && c.second == vFy) return false;
+    }
+    r.dir = (int)vDir; r.pendingDir = (int)vPend; r.score = (int)vScore;
+    r.spentSec = vSpent; r.startScore = vStart; r.stepAcc = (int)vStepAcc; r.secAcc = (int)vSecAcc;
+    r.food = { (int)vFx, (int)vFy }; r.paused = (vPaused == 1);
+    return true;
+}
 static void LoadSnakeSave() {
     std::vector<std::pair<uint8_t, int64_t>> ints;
     std::vector<std::pair<uint8_t, std::string>> strs;
+    g.snakeResumeData.clear();
     if (!ReadGameSave("gamesnake.dat", ints, strs)) return;
     for (const auto& kv : ints) {
         if (kv.first == SNAKE_BEST_SCORE && kv.second >= 0) g.snakeBestScore = kv.second;
         else if (kv.first == SNAKE_BEST_LEN && kv.second >= 0) g.snakeBestLen = kv.second;
         else if (kv.first == SNAKE_GAMES && kv.second >= 0) g.snakeGames = kv.second;
     }
+    for (const auto& kv : strs) if (kv.first == SNAKE_RESUME) g.snakeResumeData = kv.second;
 }
 static void SaveSnakeSave() {
+    std::vector<std::pair<uint8_t, std::string>> strs;
+    if (!g.snakeResumeData.empty()) strs.push_back({ (uint8_t)SNAKE_RESUME, g.snakeResumeData });
     WriteGameSave("gamesnake.dat",
         { { (uint8_t)SNAKE_BEST_SCORE, g.snakeBestScore },
           { (uint8_t)SNAKE_BEST_LEN, g.snakeBestLen },
-          { (uint8_t)SNAKE_GAMES, g.snakeGames } }, {});
+          { (uint8_t)SNAKE_GAMES, g.snakeGames } }, strs);
+}
+// 保存未死亡残局；死亡/积分耗尽时清空，game_saves/gamesnake.dat 中不再保留残局记录
+static void SnakeSaveResume() {
+    if (g.snakeOver || !g.snakeActive || g.score <= 0 || g.snakeBody.empty()) {
+        g.snakeResumeData.clear();
+        SaveSnakeSave();
+        return;
+    }
+    g.snakeResumeData = SnakeEncodeResume();
+    SaveSnakeSave();
+}
+static void SnakeClearResume() {
+    if (g.snakeResumeData.empty()) return;
+    g.snakeResumeData.clear();
+    SaveSnakeSave();
+}
+static void SnakeValidateResumeOnLoad() {
+    if (g.snakeResumeData.empty()) return;
+    SnakeResume r;
+    if (g.score <= 0 || !SnakeDecodeResume(g.snakeResumeData, r)) {
+        Log("贪吃蛇：残局无效或积分不足，已清除");
+        SnakeClearResume();
+    }
 }
 // 入口卡片摘要与「积分 > 0 才能开始」状态
 static void RenderSnakeMeta() {
     Render("{\"cmd\":\"snakeMeta\",\"bestScore\":" + std::to_string(g.snakeBestScore) +
         ",\"bestLen\":" + std::to_string(g.snakeBestLen) +
+        ",\"hasResume\":" + std::string(!g.snakeResumeData.empty() ? "true" : "false") +
         ",\"canStart\":" + std::string(g.score > 0 ? "true" : "false") + "}");
 }
 static std::string SnakeStateName() {
@@ -1865,6 +2155,7 @@ static void SnakeEnd(const std::string& reason) {
     g.snakeOverReason = reason;
     if (g.snakeScore > g.snakeBestScore) g.snakeBestScore = g.snakeScore;
     if ((int64_t)g.snakeBody.size() > g.snakeBestLen) g.snakeBestLen = (int64_t)g.snakeBody.size();
+    g.snakeResumeData.clear(); // 已死亡/结算，清除未死亡残局
     SaveSnakeSave();
     Log("贪吃蛇：本局结束（" + reason + "），得分 " + std::to_string(g.snakeScore) +
         "，消耗 " + std::to_string(g.snakeSpentSec) + " 积分，剩余 " + std::to_string(g.score));
@@ -1895,12 +2186,12 @@ static void SnakeStep() {
         g.snakeScore++;
         if (g.snakeScore > g.snakeBestScore) g.snakeBestScore = g.snakeScore;
         if ((int64_t)g.snakeBody.size() > g.snakeBestLen) g.snakeBestLen = (int64_t)g.snakeBody.size();
-        SaveSnakeSave();
         SnakeSpawnFood();
         if (g.snakeFood.first < 0) { SnakeEnd("填满棋盘，完美通关！"); return; }
     } else {
         g.snakeBody.pop_back();
     }
+    SnakeSaveResume(); // 未死亡残局实时落盘 game_saves/gamesnake.dat
     RenderSnake();
 }
 static void SnakeTick() {
@@ -1912,6 +2203,7 @@ static void SnakeTick() {
         if (g.score > 0) { g.score -= 1; g.snakeSpentSec++; RenderScore(); }
         if (g.score <= 0) { SnakeEnd("积分已耗尽，本局结束"); return; }
     }
+    if (g.snakeSecAcc == 0) SnakeSaveResume(); // 整秒扣费后立即同步残局，保证与 data.dat 一致
     // 步进间隔随吃到的食物略微加快，下限 80ms
     int stepMs = std::max(80, 160 - g.snakeScore * 6);
     g.snakeStepAcc += SNAKE_TICK_MS;
@@ -1946,10 +2238,39 @@ static void SnakeStart() {
     g.snakeActive = true;
     g.snakePaused = false;
     if (g_hwnd) SetTimer(g_hwnd, SNAKE_TIMER, SNAKE_TICK_MS, nullptr);
-    SaveSnakeSave();
+    SnakeSaveResume();
     Log("贪吃蛇：开始新一局，当前积分 " + std::to_string(g.score) + "（可玩 " + std::to_string(g.score) + " 秒）");
     RenderSnake();
     RenderSnakeMeta();
+}
+// 从 game_saves/gamesnake.dat 恢复上次未死亡残局（按 1 积分 = 1 秒继续扣费，不重复开局计数）
+static bool SnakeRestoreResume() {
+    SnakeResume r;
+    if (g.score <= 0 || !SnakeDecodeResume(g.snakeResumeData, r)) {
+        SnakeClearResume();
+        return false;
+    }
+    SnakeStop();
+    g.snakeBody = r.body;
+    g.snakeFood = r.food;
+    g.snakeDir = r.dir;
+    g.snakePendingDir = r.pendingDir;
+    g.snakeScore = r.score;
+    g.snakeSpentSec = r.spentSec;
+    g.snakeStartScore = r.startScore;
+    g.snakeStepAcc = r.stepAcc;
+    g.snakeSecAcc = r.secAcc;
+    g.snakeOver = false;
+    g.snakeOverReason.clear();
+    g.snakeActive = true;
+    g.snakePaused = r.paused;
+    if (!g.snakePaused && g_hwnd) SetTimer(g_hwnd, SNAKE_TIMER, SNAKE_TICK_MS, nullptr);
+    Log("贪吃蛇：恢复未死亡残局，得分 " + std::to_string(g.snakeScore) +
+        "，已消耗 " + std::to_string(g.snakeSpentSec) + " 积分，剩余 " + std::to_string(g.score) + " 秒" +
+        (g.snakePaused ? "（保持暂停）" : ""));
+    RenderSnake();
+    RenderSnakeMeta();
+    return true;
 }
 static void SnakeSetDir(const std::string& dir) {
     if (!g.snakeActive || g.snakePaused || g.snakeOver) return;
@@ -1973,7 +2294,403 @@ static void SnakeTogglePause() {
         if (g_hwnd) KillTimer(g_hwnd, SNAKE_TIMER); // 暂停立即停表，不扣积分
         Log("贪吃蛇：暂停（已停表）");
     }
+    SnakeSaveResume(); // 暂停/继续状态也写入残局，重启后保持一致
     RenderSnake();
+}
+
+// ---------- 跟随贪吃蛇：消耗积分区第二款，鼠标引导蛇头持续前进 ----------
+// 与经典贪吃蛇同样按 1 积分 = 1 秒扣费、积分 ≤ 0 不可开始、吃食物不返还积分不加时；
+// 蛇恒速前进不吸附停顿，越过鼠标即平滑掉头，边界反弹，咬到自己判负；
+// 残局（未结束且积分 > 0）存 game_saves/gamesnakemouse.dat。
+enum FsKey : uint8_t { FS_BEST_SCORE = 1, FS_BEST_LEN = 2, FS_GAMES = 3, FS_RESUME = 20 };
+static const int FS_TIMER = 8; // 50ms：驱动平滑跟随与整秒扣费（避开既有定时器 ID）
+static const int FS_TICK_MS = 50;
+static const double FS_GAP = 12.0;    // 蛇身节点间距
+static const double FS_SPEED = 145.0;     // 恒定前进速度 px/s（随本局得分略增，绝不为 0）
+static const double FS_TURN_SEEK = 5.0;   // 追击转向角速度 rad/s（转弯半径约 29px）
+static const double FS_TURN_BACK = 10.0;  // 掉头角速度 rad/s（紧凑 U 型，半径约 14.5px）
+static const double FS_OVER = 18.0;       // 越过鼠标的判定距离
+static const double FS_MARGIN = 9.0;      // 边界反弹边距（与蛇头半径相当）
+static const double FS_SELF_R = 11.0;     // 自撞判定距离
+static const int FS_SELF_SKIP = 5;        // 自撞判定时跳过紧邻蛇头的前几节
+
+static std::string FsNum(double v) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.2f", v);
+    return std::string(buf);
+}
+static bool FsParseNum(const std::string& s, double& out) {
+    if (s.empty()) return false;
+    try {
+        size_t pos = 0;
+        double v = std::stod(s, &pos);
+        if (pos != s.size() || !std::isfinite(v)) return false;
+        out = v;
+        return true;
+    } catch (...) { return false; }
+}
+static void FsSampleBody() {
+    g.fsBody.clear();
+    if (g.fsTrail.empty()) return;
+    g.fsBody.push_back(g.fsTrail[0]);
+    double acc = 0.0;
+    for (size_t i = 1; i < g.fsTrail.size() && (int)g.fsBody.size() < g.fsBodyLen; ++i) {
+        double dx = g.fsTrail[i].first - g.fsTrail[i - 1].first;
+        double dy = g.fsTrail[i].second - g.fsTrail[i - 1].second;
+        double d = std::sqrt(dx * dx + dy * dy);
+        if (d < 1e-6) continue;
+        double pos = FS_GAP - acc;
+        while (pos <= d && (int)g.fsBody.size() < g.fsBodyLen) {
+            double t = pos / d;
+            g.fsBody.push_back({ g.fsTrail[i - 1].first + dx * t,
+                                 g.fsTrail[i - 1].second + dy * t });
+            pos += FS_GAP;
+        }
+        acc = std::max(0.0, d - (pos - FS_GAP));
+    }
+    while ((int)g.fsBody.size() < g.fsBodyLen) g.fsBody.push_back(g.fsBody.back());
+}
+static void FsInitTrail() {
+    g.fsTrail.clear();
+    for (int i = 0; i < 40; ++i)
+        g.fsTrail.push_back({ FS_W / 2.0 - i * 4.0, FS_H / 2.0 });
+    FsSampleBody();
+}
+static void FsSpawnFood() {
+    for (int tries = 0; tries < 200; ++tries) {
+        double x = 24 + (double)(rand() % (FS_W - 48));
+        double y = 24 + (double)(rand() % (FS_H - 48));
+        bool ok = true;
+        for (const auto& c : g.fsBody) {
+            double dx = c.first - x, dy = c.second - y;
+            if (dx * dx + dy * dy < 24 * 24) { ok = false; break; }
+        }
+        if (ok) { g.fsFood = { x, y }; return; }
+    }
+    g.fsFood = { 24 + (double)(rand() % (FS_W - 48)), 24 + (double)(rand() % (FS_H - 48)) };
+}
+static void LoadFsSave() {
+    std::vector<std::pair<uint8_t, int64_t>> ints;
+    std::vector<std::pair<uint8_t, std::string>> strs;
+    g.fsResumeData.clear();
+    if (!ReadGameSave("gamesnakemouse.dat", ints, strs)) return;
+    for (const auto& kv : ints) {
+        if (kv.first == FS_BEST_SCORE && kv.second >= 0) g.fsBestScore = kv.second;
+        else if (kv.first == FS_BEST_LEN && kv.second >= 0) g.fsBestLen = kv.second;
+        else if (kv.first == FS_GAMES && kv.second >= 0) g.fsGames = kv.second;
+    }
+    for (const auto& kv : strs) if (kv.first == FS_RESUME) g.fsResumeData = kv.second;
+}
+static void SaveFsSave() {
+    std::vector<std::pair<uint8_t, std::string>> strs;
+    if (!g.fsResumeData.empty()) strs.push_back({ (uint8_t)FS_RESUME, g.fsResumeData });
+    WriteGameSave("gamesnakemouse.dat",
+        { { (uint8_t)FS_BEST_SCORE, g.fsBestScore },
+          { (uint8_t)FS_BEST_LEN, g.fsBestLen },
+          { (uint8_t)FS_GAMES, g.fsGames } }, strs);
+}
+// 残局格式：1|tx,ty|fx,fy|score|bodyLen|spent|start|acc|paused|n|x,y;x,y;...
+static std::string FsEncodeResume() {
+    std::string s = "1|" + FsNum(g.fsTarget.first) + "," + FsNum(g.fsTarget.second) +
+        "|" + FsNum(g.fsFood.first) + "," + FsNum(g.fsFood.second) +
+        "|" + std::to_string(g.fsScore) + "|" + std::to_string(g.fsBodyLen) +
+        "|" + std::to_string(g.fsSpentSec) + "|" + std::to_string(g.fsStartScore) +
+        "|" + std::to_string(g.fsAccMs) + "|" + (g.fsPaused ? "1" : "0") +
+        "|" + std::to_string(g.fsTrail.size()) + "|";
+    for (size_t i = 0; i < g.fsTrail.size(); ++i) {
+        if (i) s += ";";
+        s += FsNum(g.fsTrail[i].first) + "," + FsNum(g.fsTrail[i].second);
+    }
+    return s;
+}
+static bool FsDecodeResume(const std::string& raw) {
+    std::vector<std::string> f;
+    size_t p = 0;
+    while (true) {
+        size_t q = raw.find('|', p);
+        if (q == std::string::npos) { f.push_back(raw.substr(p)); break; }
+        f.push_back(raw.substr(p, q - p)); p = q + 1;
+    }
+    if (f.size() != 11 || f[0] != "1") return false;
+    double tx, ty, fx, fy;
+    size_t c1 = f[1].find(','), c2 = f[2].find(',');
+    if (c1 == std::string::npos || c2 == std::string::npos) return false;
+    if (!FsParseNum(f[1].substr(0, c1), tx) || !FsParseNum(f[1].substr(c1 + 1), ty)) return false;
+    if (!FsParseNum(f[2].substr(0, c2), fx) || !FsParseNum(f[2].substr(c2 + 1), fy)) return false;
+    if (tx < 0 || tx > FS_W || ty < 0 || ty > FS_H) return false;
+    if (!(fx == -1 && fy == -1) && (fx < 0 || fx > FS_W || fy < 0 || fy > FS_H)) return false;
+    int64_t score, len, spent, start, acc, paused, count;
+    if (!SnakeParseInt(f[3], score) || !SnakeParseInt(f[4], len) ||
+        !SnakeParseInt(f[5], spent) || !SnakeParseInt(f[6], start) ||
+        !SnakeParseInt(f[7], acc) || !SnakeParseInt(f[8], paused) ||
+        !SnakeParseInt(f[9], count)) return false;
+    if (score < 0 || score > 100000 || len < 1 || len > 20000 || spent < 0 || start < 1 ||
+        acc < 0 || acc >= 1000 || (paused != 0 && paused != 1) || count < 1 || count > 100000) return false;
+    std::vector<std::pair<double, double>> trail;
+    size_t bp = 0;
+    if (f[10].empty()) return false;
+    while (bp <= f[10].size()) {
+        size_t q = f[10].find(';', bp);
+        std::string item = (q == std::string::npos) ? f[10].substr(bp) : f[10].substr(bp, q - bp);
+        size_t comma = item.find(',');
+        if (comma == std::string::npos) return false;
+        double x, y;
+        if (!FsParseNum(item.substr(0, comma), x) || !FsParseNum(item.substr(comma + 1), y)) return false;
+        if (x < 0 || x > FS_W || y < 0 || y > FS_H) return false;
+        trail.push_back({ x, y });
+        if (q == std::string::npos) break;
+        bp = q + 1;
+    }
+    if ((int64_t)trail.size() != count) return false;
+    g.fsTarget = { tx, ty }; g.fsFood = { fx, fy };
+    g.fsScore = (int)score; g.fsBodyLen = (int)len;
+    g.fsSpentSec = spent; g.fsStartScore = start; g.fsAccMs = (int)acc;
+    g.fsPaused = (paused == 1);
+    g.fsTrail = trail;
+    FsSampleBody();
+    return true;
+}
+static void FsSaveResume() {
+    if (g.fsOver || !g.fsActive || g.score <= 0 || g.fsTrail.empty()) {
+        g.fsResumeData.clear();
+        SaveFsSave();
+        return;
+    }
+    g.fsResumeData = FsEncodeResume();
+    SaveFsSave();
+}
+static void FsClearResume() {
+    if (g.fsResumeData.empty()) return;
+    g.fsResumeData.clear();
+    SaveFsSave();
+}
+static void FsValidateResumeOnLoad() {
+    if (g.fsResumeData.empty()) return;
+    if (g.score <= 0 || !FsDecodeResume(g.fsResumeData)) {
+        Log("跟随贪吃蛇：残局无效或积分不足，已清除");
+        FsClearResume();
+    }
+}
+static void RenderFsMeta() {
+    Render("{\"cmd\":\"fsMeta\",\"bestScore\":" + std::to_string(g.fsBestScore) +
+        ",\"bestLen\":" + std::to_string(g.fsBestLen) +
+        ",\"hasResume\":" + std::string(!g.fsResumeData.empty() ? "true" : "false") +
+        ",\"canStart\":" + std::string(g.score > 0 ? "true" : "false") + "}");
+}
+static std::string FsStateName() {
+    if (g.fsOver) return "over";
+    if (g.fsPaused) return "paused";
+    if (g.fsActive) return "playing";
+    return "nofunds";
+}
+static void RenderFollowSnake() {
+    std::string body = "[";
+    for (size_t i = 0; i < g.fsBody.size(); ++i) {
+        if (i) body += ",";
+        body += "[" + FsNum(g.fsBody[i].first) + "," + FsNum(g.fsBody[i].second) + "]";
+    }
+    body += "]";
+    Render("{\"cmd\":\"followSnake\",\"w\":" + std::to_string(FS_W) +
+        ",\"h\":" + std::to_string(FS_H) +
+        ",\"body\":" + body +
+        ",\"food\":[" + FsNum(g.fsFood.first) + "," + FsNum(g.fsFood.second) + "]" +
+        ",\"score\":" + std::to_string(g.fsScore) +
+        ",\"len\":" + std::to_string(g.fsBodyLen) +
+        ",\"time\":" + std::to_string(g.score > 0 ? g.score : 0) +
+        ",\"startScore\":" + std::to_string(g.fsStartScore) +
+        ",\"spent\":" + std::to_string(g.fsSpentSec) +
+        ",\"bestScore\":" + std::to_string(g.fsBestScore) +
+        ",\"bestLen\":" + std::to_string(g.fsBestLen) +
+        ",\"state\":\"" + FsStateName() + "\"" +
+        ",\"reason\":\"" + JsonEscape(g.fsOverReason) + "\"}");
+}
+static void FsStop() {
+    if (g_hwnd) KillTimer(g_hwnd, FS_TIMER);
+    g.fsActive = false;
+    g.fsPaused = false;
+    g.fsTurningBack = false;
+    g.fsTurnAcc = 0.0;
+}
+static void FsEnd(const std::string& reason) {
+    FsStop();
+    g.fsOver = true;
+    g.fsOverReason = reason;
+    if ((int64_t)g.fsScore > g.fsBestScore) g.fsBestScore = g.fsScore;
+    if ((int64_t)g.fsBodyLen > g.fsBestLen) g.fsBestLen = g.fsBodyLen;
+    g.fsResumeData.clear(); // 本局已结束，清除残局
+    SaveFsSave();
+    Log("跟随贪吃蛇：本局结束（" + reason + "），得分 " + std::to_string(g.fsScore) +
+        "，消耗 " + std::to_string(g.fsSpentSec) + " 积分，剩余 " + std::to_string(g.score));
+    RenderFollowSnake();
+    RenderFsMeta();
+}
+static void FsStepPhysics(int dtMs) {
+    if (!g.fsActive || g.fsPaused || g.fsTrail.empty()) return;
+    double dt = std::max(1, dtMs) / 1000.0;
+    double speed = std::min(240.0, FS_SPEED + g.fsScore * 4.0);
+    double step = speed * dt; // 恒定步长：蛇一直前进，绝不吸附到鼠标后停下
+    double hx = g.fsTrail[0].first, hy = g.fsTrail[0].second;
+    double dx = g.fsTarget.first - hx, dy = g.fsTarget.second - hy;
+    double dist = std::sqrt(dx * dx + dy * dy);
+    double ux = g.fsDir.first, uy = g.fsDir.second;
+
+    // 越过鼠标即锁定一侧完成紧凑半圈掉头，期间不受鼠标微动干扰（彻底消除转向抽搐）
+    double ang = 0.0;
+    if (dist > 1e-6) {
+        double tx = dx / dist, ty = dy / dist;
+        double dot = ux * tx + uy * ty;
+        double cross = ux * ty - uy * tx;
+        if (!g.fsTurningBack && dot < -0.15 && dist > FS_OVER) {
+            g.fsTurningBack = true;
+            g.fsTurnAcc = 0.0;
+            g.fsTurnSide = (cross >= 0.0) ? 1 : -1;
+        }
+        if (g.fsTurningBack) {
+            double dAng = FS_TURN_BACK * dt;
+            ang = g.fsTurnSide * dAng;
+            g.fsTurnAcc += dAng;
+            if (g.fsTurnAcc >= 3.14159265359) {
+                g.fsTurningBack = false;
+                g.fsTurnAcc = 0.0;
+            }
+        } else {
+            double maxTurn = FS_TURN_SEEK * dt;
+            ang = std::atan2(cross, dot);
+            if (ang > maxTurn) ang = maxTurn;
+            if (ang < -maxTurn) ang = -maxTurn;
+        }
+    }
+    if (std::fabs(ang) > 1e-9) {
+        double c = std::cos(ang), s = std::sin(ang);
+        double nux = ux * c - uy * s;
+        double nuy = ux * s + uy * c;
+        ux = nux; uy = nuy;
+    }
+
+    double nx = hx + ux * step, ny = hy + uy * step;
+    // 边界镜面反弹，保持恒速前进，不在边缘停住；反弹时结束掉头状态交给追击逻辑
+    bool bounced = false;
+    if (nx < FS_MARGIN) { nx = FS_MARGIN + (FS_MARGIN - nx); ux = std::fabs(ux); bounced = true; }
+    else if (nx > FS_W - FS_MARGIN) { nx = (FS_W - FS_MARGIN) - (nx - (FS_W - FS_MARGIN)); ux = -std::fabs(ux); bounced = true; }
+    if (ny < FS_MARGIN) { ny = FS_MARGIN + (FS_MARGIN - ny); uy = std::fabs(uy); bounced = true; }
+    else if (ny > FS_H - FS_MARGIN) { ny = (FS_H - FS_MARGIN) - (ny - (FS_H - FS_MARGIN)); uy = -std::fabs(uy); bounced = true; }
+    nx = std::max(FS_MARGIN, std::min((double)FS_W - FS_MARGIN, nx));
+    ny = std::max(FS_MARGIN, std::min((double)FS_H - FS_MARGIN, ny));
+    if (bounced) { g.fsTurningBack = false; g.fsTurnAcc = 0.0; }
+    double ulen = std::sqrt(ux * ux + uy * uy);
+    g.fsDir = (ulen > 1e-6) ? std::make_pair(ux / ulen, uy / ulen) : std::make_pair(1.0, 0.0);
+
+    g.fsTrail.insert(g.fsTrail.begin(), { nx, ny });
+    size_t trailCap = std::max<size_t>(600, (size_t)g.fsBodyLen * 3 + 40); // 随蛇长自适应，保证长蛇尾部不堆点
+    if (g.fsTrail.size() > trailCap) g.fsTrail.resize(trailCap);
+    FsSampleBody();
+
+    // 咬到自己判负（跳过紧邻蛇头的前几节，避免正常回转误判）
+    for (size_t i = FS_SELF_SKIP; i < g.fsBody.size(); ++i) {
+        double bdx = nx - g.fsBody[i].first, bdy = ny - g.fsBody[i].second;
+        if (bdx * bdx + bdy * bdy <= FS_SELF_R * FS_SELF_R) {
+            FsEnd("咬到自己，本局结束");
+            return;
+        }
+    }
+    if (g.fsFood.first >= 0) {
+        double fdx = nx - g.fsFood.first, fdy = ny - g.fsFood.second;
+        if (fdx * fdx + fdy * fdy <= 16.0 * 16.0) {
+            g.fsScore++;
+            g.fsBodyLen += 1; // 每次 +1 节，不设上限
+            if ((int64_t)g.fsScore > g.fsBestScore) g.fsBestScore = g.fsScore;
+            if ((int64_t)g.fsBodyLen > g.fsBestLen) g.fsBestLen = g.fsBodyLen;
+            FsSampleBody();
+            FsSpawnFood();
+            FsSaveResume();
+            RenderFsMeta();
+        }
+    }
+}
+static void FsTick() {
+    if (!g.fsActive || g.fsPaused || g.currentPage != "game-snake-follow") { FsStop(); return; }
+    g.fsAccMs += FS_TICK_MS;
+    while (g.fsAccMs >= 1000) {
+        g.fsAccMs -= 1000;
+        if (g.score > 0) { g.score -= 1; g.fsSpentSec++; RenderScore(); }
+        if (g.score <= 0) { FsEnd("积分已耗尽，本局结束"); return; }
+    }
+    FsStepPhysics(FS_TICK_MS);
+    if (!g.fsActive) return; // 本步咬到自己已结算
+    static int saveTicks = 0;
+    if (g.fsAccMs == 0 || ++saveTicks >= 4) { saveTicks = 0; FsSaveResume(); }
+    RenderFollowSnake();
+}
+static void FsStart() {
+    if (g.score <= 0) {
+        FsStop();
+        g.fsOver = true;
+        g.fsOverReason = "积分不足，无法开始游戏（需要积分 > 0）";
+        RenderFollowSnake();
+        RenderFsMeta();
+        return;
+    }
+    FsStop();
+    g.fsDir = { 1.0, 0.0 };
+    g.fsTurningBack = false; g.fsTurnAcc = 0.0; g.fsTurnSide = 1;
+    g.fsTarget = { FS_W / 2.0 + 60.0, FS_H / 2.0 };
+    g.fsBodyLen = 4;
+    g.fsScore = 0; g.fsAccMs = 0; g.fsSpentSec = 0; g.fsStartScore = g.score;
+    g.fsOver = false; g.fsOverReason.clear();
+    g.fsGames++;
+    FsInitTrail();
+    FsSpawnFood();
+    g.fsActive = true;
+    g.fsPaused = false;
+    if (g_hwnd) SetTimer(g_hwnd, FS_TIMER, FS_TICK_MS, nullptr);
+    FsSaveResume();
+    Log("跟随贪吃蛇：开始新一局，当前积分 " + std::to_string(g.score) + "（可玩 " + std::to_string(g.score) + " 秒）");
+    RenderFollowSnake();
+    RenderFsMeta();
+}
+static bool FsRestoreResume() {
+    FsStop(); // 先停表，避免随后解码出的暂停状态被清掉
+    if (g.score <= 0 || !FsDecodeResume(g.fsResumeData)) {
+        FsClearResume();
+        return false;
+    }
+    // 由轨迹切线恢复前进方向，残局格式无需改动
+    size_t k = std::min((size_t)2, g.fsTrail.size() - 1);
+    double dx = g.fsTrail[0].first - g.fsTrail[k].first;
+    double dy = g.fsTrail[0].second - g.fsTrail[k].second;
+    double d = std::sqrt(dx * dx + dy * dy);
+    g.fsDir = (d > 1e-6) ? std::make_pair(dx / d, dy / d) : std::make_pair(1.0, 0.0);
+    g.fsOver = false; g.fsOverReason.clear();
+    g.fsActive = true;
+    if (!g.fsPaused && g_hwnd) SetTimer(g_hwnd, FS_TIMER, FS_TICK_MS, nullptr);
+    Log("跟随贪吃蛇：恢复未结束残局，得分 " + std::to_string(g.fsScore) +
+        "，已消耗 " + std::to_string(g.fsSpentSec) + " 积分，剩余 " + std::to_string(g.score) + " 秒" +
+        (g.fsPaused ? "（保持暂停）" : ""));
+    RenderFollowSnake();
+    RenderFsMeta();
+    return true;
+}
+static void FsSetPos(double x, double y) {
+    if (!g.fsActive || g.fsPaused || g.fsOver) return;
+    double tx = std::max(FS_MARGIN, std::min((double)FS_W - FS_MARGIN, x));
+    double ty = std::max(FS_MARGIN, std::min((double)FS_H - FS_MARGIN, y));
+    // 轻度低通平滑，过滤鼠标微抖，避免跟随目标抽搐
+    g.fsTarget = { g.fsTarget.first * 0.55 + tx * 0.45,
+                   g.fsTarget.second * 0.55 + ty * 0.45 };
+}
+static void FsTogglePause() {
+    if (!g.fsActive || g.fsOver) return;
+    if (g.fsPaused) {
+        g.fsPaused = false;
+        if (g_hwnd) SetTimer(g_hwnd, FS_TIMER, FS_TICK_MS, nullptr);
+        Log("跟随贪吃蛇：继续（恢复计时）");
+    } else {
+        g.fsPaused = true;
+        if (g_hwnd) KillTimer(g_hwnd, FS_TIMER); // 暂停立即停表，不扣积分
+        Log("跟随贪吃蛇：暂停（已停表）");
+    }
+    FsSaveResume();
+    RenderFollowSnake();
 }
 
 // 处理前端动作
@@ -1988,14 +2705,24 @@ static void HandleMessage(const std::string& json) {
         PushSystemTheme();
         RenderScore();
         RenderGame24Meta(); // 同步游戏入口卡片的最高连胜
-        RenderSnakeMeta();  // 同步贪吃蛇入口卡片纪录与可用状态
+        RenderSnakeMeta();  // 同步经典贪吃蛇入口卡片纪录与可用状态
+        RenderFsMeta();     // 同步跟随贪吃蛇入口卡片纪录与可用状态
     } else if (type == "action") {
         if (name == "page") {
             std::string page = ExtractStr(json, "page");
             g.currentPage = page;
             if (g_hwnd) KillTimer(g_hwnd, 5); // 离开测试页时停止做题页计时
             if (page != "game-24") g.g24Active = false; // 离开 24点 页面即结束本局
-            if (page != "game-snake") SnakeStop();      // 离开贪吃蛇页面立即停表，不后台扣费
+            if (page != "game-snake") {
+                // 离开页面先保存未死亡残局到 game_saves/gamesnake.dat，再停表
+                if (g.snakeActive && !g.snakeOver && g.score > 0) SnakeSaveResume();
+                SnakeStop();
+            }
+            if (page != "game-snake-follow") {
+                // 离开页面先保存未结束残局到 game_saves/gamesnakemouse.dat，再停表
+                if (g.fsActive && !g.fsOver && g.score > 0) FsSaveResume();
+                FsStop();
+            }
             RenderPage(page);
             if (page == "challenge") {
                 g.challenge = MakeQuestion(Lv(g.challengeCorrect));
@@ -2027,7 +2754,12 @@ static void HandleMessage(const std::string& json) {
                 Game24NewRound("", false);
                 Log("24点：进入新页面，开始新一局");
             } else if (page == "game-snake") {
-                SnakeStart(); // 积分 > 0 才开局；≤ 0 只下发不可开始状态
+                // 有未死亡残局且积分 > 0 时自动恢复；否则按积分判断是否开新局
+                if (!g.snakeResumeData.empty() && g.score > 0) SnakeRestoreResume();
+                else SnakeStart();
+            } else if (page == "game-snake-follow") {
+                if (!g.fsResumeData.empty() && g.score > 0) FsRestoreResume();
+                else FsStart();
             }
         } else if (name == "challengeNext") {
             g.challenge = MakeQuestion(Lv(g.challengeCorrect));
@@ -2080,16 +2812,22 @@ static void HandleMessage(const std::string& json) {
                     ",\"time\":\"" + timeText + "\"" +
                     ",\"earned\":" + std::to_string(earned) + "}");
             }
+        } else if (name == "game24Pick") {
+            Game24Pick(ExtractInt(json, "i", -1));
+        } else if (name == "game24Op") {
+            Game24SetOp(ExtractStr(json, "op"));
+        } else if (name == "game24Undo") {
+            Game24Undo();
+        } else if (name == "game24Reset") {
+            Game24Reset();
         } else if (name == "game24Submit") {
             if (!g.g24Active) return;
-            double result = 0;
-            std::string why;
-            if (!Eval24Expr(ExtractStr(json, "expr"), g.g24Cards, result, why)) {
-                RenderGame24("✗ " + why, false, g.g24Hint);
+            if (g.g24Tiles.size() != 1) {
+                RenderGame24("✗ 还需把卡牌合并到只剩 1 张再提交", false, g.g24Hint);
                 return;
             }
-            if (std::fabs(result - 24.0) > 1e-6) {
-                RenderGame24("✗ 算式结果为 " + FormatNumber(result) + "，不是 24，再试试", false, g.g24Hint);
+            if (!Game24IsSolved()) {
+                RenderGame24("✗ 当前结果为 " + G24TileText(g.g24Tiles[0]) + "，不是 24，可撤回或复位再试", false, g.g24Hint);
                 return;
             }
             int64_t gain = g.g24HintUsed ? 5 : 10;
@@ -2122,8 +2860,15 @@ static void HandleMessage(const std::string& json) {
             SnakeSetDir(ExtractStr(json, "dir"));
         } else if (name == "snakePause") {
             SnakeTogglePause();
-        } else if (name == "snakeStart") {
+        } else if (name == "snakeStart" || name == "snakeNew") {
+            // snakeStart：结算后再来一局；snakeNew：主动放弃当前残局、开新一局
             SnakeStart();
+        } else if (name == "fsPos") {
+            FsSetPos(ExtractDouble(json, "x", FS_W / 2.0), ExtractDouble(json, "y", FS_H / 2.0));
+        } else if (name == "fsPause") {
+            FsTogglePause();
+        } else if (name == "fsStart" || name == "fsNew") {
+            FsStart();
         } else if (name == "smart") {
             SmartRun(ExtractStr(json, "input"));
         } else if (name == "aiRequest") {
@@ -2333,6 +3078,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SnakeTick();
         return 0;
     }
+    if (m == WM_TIMER && w == FS_TIMER) {
+        FsTick();
+        return 0;
+    }
 #ifdef WV2_E2E_TEST
     if (m == WM_TIMER && w == 2) {
         E2ENext();
@@ -2341,6 +3090,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
 #endif
     if (m == WM_CLOSE) {
+        if (g.snakeActive && !g.snakeOver && g.score > 0) SnakeSaveResume();
+        if (g.fsActive && !g.fsOver && g.score > 0) FsSaveResume();
         Log("只要开始了就会有离别的时候，");
         Log("只要开始了就会有结束的时刻，");
         Log("只要开始了就会有新的开始。");
@@ -2357,6 +3108,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     LoadData();
     LoadGame24Save();
     LoadSnakeSave();
+    SnakeValidateResumeOnLoad(); // 校验并清理失效残局（积分 ≤ 0 或数据被篡改）
+    LoadFsSave();
+    FsValidateResumeOnLoad();
     Log("已读取用户数据: 积分 " + std::to_string(g.score) + "，大闯关正确题数 " +
         std::to_string(g.challengeCorrect) + "，等级 " + Lv(g.challengeCorrect) +
         "，主题 " + g.theme);

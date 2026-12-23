@@ -1,10 +1,19 @@
 {
   "name": "Student-Nightmare-Neo",
   "displayName": "Student-Nightmare-Neo（学生噩梦）",
-  "version": "1.0.0",
-  "versionQuad": "1.0.0.0",
+  "version": "1.1.0",
+  "versionQuad": "1.1.0.0",
   "channel": "stable",
-  "previousVersion": "0.1.1",
+  "previousVersion": "1.0.0",
   "publisher": "Francis442024",
-  "releaseDate": "2026-12-21"
+  "releaseDate": "2026-12-23",
+  "description": "游戏与 AI 对话大幅增强版：24点改为点击合并式并直显分数，新增经典贪吃蛇残局续玩与跟随贪吃蛇，AI 增加学习辅导默认提示词、API 详情胶囊开关与思考区 Markdown/LaTeX 离线渲染。",
+  "releaseNotes": [
+    "24点改为点击牌→运算符→牌的合并式交互，精确有理数约分直显分数，支持撤回/复位/提交",
+    "贪吃蛇加入加密残局存档，离开页面或重启后可继续；原贪吃蛇更名为经典贪吃蛇",
+    "新增跟随贪吃蛇：自由活动区平滑追击鼠标、越过掉头、边界反弹、自撞判负、吃食物增长无上限",
+    "AI 默认系统提示词改为学习辅导版，并自动升级旧存档提示词",
+    "AI 对话页新增 API 详情胶囊开关，实时显示已消耗 token、生成速度与上下文占用",
+    "思考区支持 Markdown/LaTeX 可折叠渲染，流式逐 token 同步渲染并修复公式间距与多余空行"
+  ]
 }

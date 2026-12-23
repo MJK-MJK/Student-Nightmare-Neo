@@ -243,6 +243,10 @@
                         <div class="chat-tools">
                             <select id="ai-model-select" class="ai-select" title="切换当前模型"></select>
                             <button type="button" class="smart-status" id="ai-status" title="点击配置 API">○ 未配置 API</button>
+                            <label class="ai-detail-toggle" title="显示 API 详细信息" for="ai-detail-btn">
+                                <span>API 详情</span>
+                                <button type="button" class="ai-detail-btn" id="ai-detail-btn" role="switch" aria-checked="false" aria-label="API 详情"></button>
+                            </label>
                             <button type="button" class="btn ghost small" id="ai-settings-btn">⚙ 配置 API</button>
                             <button type="button" class="btn ghost small" id="ai-clear-btn">🗑 清空</button>
                         </div>
@@ -256,6 +260,13 @@
                         </div>
                     </div>
                     <div class="chat-attach hidden" id="ai-attach"><span id="ai-attach-name"></span><button type="button" id="ai-attach-remove" title="移除图片">✕</button></div>
+                    <div class="api-detail hidden" id="ai-api-detail">
+                        <span class="api-detail-item">已消耗 token <b id="ai-detail-tokens">0</b></span>
+                        <span class="api-detail-sep">·</span>
+                        <span class="api-detail-item">每秒 token <b id="ai-detail-speed">—</b></span>
+                        <span class="api-detail-sep">·</span>
+                        <span class="api-detail-item">已占用上下文 <b id="ai-detail-context">0 / 65,536</b></span>
+                    </div>
                     <div class="chat-composer">
                         <input type="file" id="ai-image-file" accept="image/*" class="hidden">
                         <button type="button" class="btn ghost small ai-img-btn" id="ai-image-btn" title="附加图片（需模型支持图片输入）">🖼</button>
@@ -369,7 +380,7 @@
 
                 <div class="ai-field">
                     <label for="ai-prompt">系统提示词 <span class="hw-hint">可选</span></label>
-                    <textarea id="ai-prompt" rows="3" spellcheck="false">你是一位友善、耐心的AI助手，请用简洁清晰的中文回答问题。</textarea>
+                    <textarea id="ai-prompt" rows="3" spellcheck="false">你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。</textarea>
                 </div>
                 <div class="ai-config-actions">
                     <button type="button" class="btn primary" id="ai-config-save">保存配置</button>
@@ -408,13 +419,22 @@
                     <div class="game-zone-head"><span class="game-zone-icon">−</span><h3>消耗积分区</h3></div>
                     <p class="game-zone-desc">用积分兑换游玩时长，1 积分 = 1 秒</p>
                     <div class="game-zone-list" id="zone-spend-list">
-                        <button type="button" class="game-entry" id="snake-entry" title="进入 贪吃蛇 页面">
+                        <button type="button" class="game-entry" id="snake-entry" title="进入 经典贪吃蛇 页面">
                             <span class="game-entry-icon">🐍</span>
                             <span class="game-entry-main">
-                                <b>贪吃蛇</b>
-                                <small>1 积分 = 1 秒 · 吃食物只记本局成绩</small>
+                                <b>经典贪吃蛇</b>
+                                <small>方向键 / WASD · 1 积分 = 1 秒</small>
                             </span>
                             <span class="game-entry-meta" id="snake-entry-meta">最高 0 分</span>
+                            <b class="game-entry-arrow">›</b>
+                        </button>
+                        <button type="button" class="game-entry" id="fs-entry" title="进入 跟随贪吃蛇 页面">
+                            <span class="game-entry-icon">🖱️</span>
+                            <span class="game-entry-main">
+                                <b>跟随贪吃蛇</b>
+                                <small>鼠标引导持续前进 · 1 积分 = 1 秒</small>
+                            </span>
+                            <span class="game-entry-meta" id="fs-entry-meta">最高 0 分</span>
                             <b class="game-entry-arrow">›</b>
                         </button>
                     </div>
@@ -433,8 +453,8 @@
         <div class="center-stage">
             <div class="game24-page">
                 <div class="g24-intro">
-                    <h2>用 + − × ÷ 和括号，把 4 张牌各用一次凑成 <em>24</em></h2>
-                    <p>不限时 · 答对 +10 分 · 用提示后 +5 分 · 答错与跳过均不扣分</p>
+                    <h2>依次点选 <em>牌 → 运算符 → 牌</em>，两张牌合一，凑成 <em>24</em></h2>
+                    <p>不限时 · 分数直接显示 · 答对 +10 分 · 用提示后 +5 分 · 撤回与复位不扣分</p>
                 </div>
 
                 <div class="g24-stats-bar">
@@ -444,34 +464,25 @@
                 </div>
 
                 <div class="g24-table">
-                    <div class="g24-cards" id="g24-cards">
-                        <span class="g24-card"><i class="suit">♠</i><b>–</b><i class="suit corner">♠</i></span>
-                        <span class="g24-card"><i class="suit">♥</i><b>–</b><i class="suit corner">♥</i></span>
-                        <span class="g24-card"><i class="suit">♣</i><b>–</b><i class="suit corner">♣</i></span>
-                        <span class="g24-card"><i class="suit">♦</i><b>–</b><i class="suit corner">♦</i></span>
-                    </div>
+                    <div class="g24-cards" id="g24-cards"></div>
 
                     <div class="g24-feedback" id="g24-feedback"></div>
                     <div class="g24-hint hidden" id="g24-hint"></div>
 
-                    <div class="g24-input-row">
-                        <input type="text" class="answer-input g24-input" id="g24-input"
-                               placeholder="例如：(3+3)*(8-4)" autocomplete="off" spellcheck="false">
-                        <button type="button" class="btn primary" id="g24-submit">提交</button>
-                    </div>
-
-                    <div class="g24-keys">
-                        <button type="button" class="g24-key" data-ins="(">(</button>
-                        <button type="button" class="g24-key" data-ins=")">)</button>
-                        <button type="button" class="g24-key" data-ins="+">+</button>
-                        <button type="button" class="g24-key" data-ins="-">−</button>
-                        <button type="button" class="g24-key" data-ins="*">×</button>
-                        <button type="button" class="g24-key" data-ins="/">÷</button>
-                        <button type="button" class="g24-key" data-ins="back">⌫</button>
-                        <button type="button" class="g24-key wide" data-ins="clear">清空</button>
+                    <div class="g24-ops" id="g24-ops">
+                        <button type="button" class="g24-op" data-g24op="+">+</button>
+                        <button type="button" class="g24-op" data-g24op="−">−</button>
+                        <button type="button" class="g24-op" data-g24op="×">×</button>
+                        <button type="button" class="g24-op" data-g24op="÷">÷</button>
                     </div>
 
                     <div class="g24-actions">
+                        <button type="button" class="btn ghost" id="g24-undo">↶ 撤回</button>
+                        <button type="button" class="btn ghost" id="g24-reset">↺ 复位</button>
+                        <button type="button" class="btn primary" id="g24-submit">✓ 提交</button>
+                    </div>
+
+                    <div class="g24-actions sub">
                         <button type="button" class="btn ghost" id="g24-hint-btn">💡 提示（得分减半）</button>
                         <button type="button" class="btn ghost" id="g24-skip">⏭ 跳过本题</button>
                     </div>
@@ -484,14 +495,14 @@
     <section class="page" id="page-game-snake">
         <header class="subbar">
             <button class="back-btn" data-back="game">‹ 返回</button>
-            <h2>🐍 贪吃蛇</h2>
+            <h2>🐍 经典贪吃蛇</h2>
             <div class="sub-score">当前积分 <b id="snake-score">0</b></div>
         </header>
         <div class="center-stage">
             <div class="snake-page">
                 <div class="snake-intro">
                     <h2>按 <em>1 积分 = 1 秒</em> 兑换游玩时长，积分耗尽即结束</h2>
-                    <p>方向键 / WASD 移动 · 空格暂停 · 吃食物只记本局成绩，不返还积分</p>
+                    <p>方向键 / WASD 移动 · 空格暂停 · 未死亡残局自动存 game_saves/，下次进入可继续</p>
                 </div>
 
                 <div class="snake-stats-bar">
@@ -517,7 +528,52 @@
 
                 <div class="snake-controls">
                     <button type="button" class="btn ghost" id="snake-pause-btn">⏸ 暂停</button>
-                    <span class="snake-control-tip">暂停或离开页面立即停表，不后台扣费</span>
+                    <button type="button" class="btn ghost" id="snake-new-btn">↻ 开新局</button>
+                    <span class="snake-control-tip">暂停或离开页面立即停表并保存残局，不后台扣费</span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 跟随贪吃蛇（消耗积分区独立页面，同一窗口内切换；鼠标引导自由移动，1 积分 = 1 秒） -->
+    <section class="page" id="page-game-snake-follow">
+        <header class="subbar">
+            <button class="back-btn" data-back="game">‹ 返回</button>
+            <h2>🖱️ 跟随贪吃蛇</h2>
+            <div class="sub-score">当前积分 <b id="fs-score">0</b></div>
+        </header>
+        <div class="center-stage">
+            <div class="snake-page">
+                <div class="snake-intro">
+                    <h2>移动鼠标引导蛇头<em>持续前进</em>，越过鼠标会掉头，按 <em>1 积分 = 1 秒</em> 兑换时长</h2>
+                    <p>撞到自己即判负 · 碰边界反弹 · 吃食物只记本局成绩，不返还积分 · 未结束残局自动存 game_saves/</p>
+                </div>
+
+                <div class="snake-stats-bar">
+                    <div class="snake-stat"><span>剩余时间</span><b id="fs-time">0s</b></div>
+                    <div class="snake-stat"><span>本局得分</span><b id="fs-score-val">0</b></div>
+                    <div class="snake-stat"><span>蛇身长度</span><b id="fs-len">4</b></div>
+                    <div class="snake-stat"><span>历史最佳</span><b id="fs-best">0</b></div>
+                </div>
+
+                <div class="snake-timebar"><div class="snake-timebar-fill" id="fs-timebar"></div></div>
+
+                <div class="snake-board fs-board" id="fs-board">
+                    <svg class="fs-stage" id="fs-stage" viewBox="0 0 400 300" preserveAspectRatio="none" aria-label="跟随贪吃蛇活动区"></svg>
+                    <div class="snake-overlay" id="fs-overlay">
+                        <div class="snake-overlay-card">
+                            <div class="snake-overlay-icon" id="fs-overlay-icon">🖱️</div>
+                            <h3 id="fs-overlay-title">积分不足</h3>
+                            <p id="fs-overlay-desc">当前积分 ≤ 0，无法开始消耗积分的游戏。</p>
+                            <button type="button" class="btn primary" id="fs-overlay-btn">返回游戏页</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="snake-controls">
+                    <button type="button" class="btn ghost" id="fs-pause-btn">⏸ 暂停</button>
+                    <button type="button" class="btn ghost" id="fs-new-btn">↻ 开新局</button>
+                    <span class="snake-control-tip">在上方区域移动鼠标引导蛇 · 暂停或离开页面立即停表并保存残局</span>
                 </div>
             </div>
         </div>
@@ -566,7 +622,7 @@
                 <h3>Student-Nightmare-Neo</h3>
                 <p>基于 WebView2 的学生数学口算练习程序，完全离线，界面使用 HTML/CSS/JS 构建。</p>
                 <div class="about-table">
-                    <div><span>版本</span><b id="about-version">WebView Edition</b></div>
+                    <div><span>版本</span><b id="about-version">1.1.0</b></div>
                     <div><span>作者</span><b>Francis442024</b></div>
                     <div><span>许可证</span><b>GPL-3.0</b></div>
                     <div><span>技术</span><b>WebView2 + C++</b></div>

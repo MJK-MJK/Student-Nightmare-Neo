@@ -239,7 +239,9 @@ if(__exports != exports)module.exports = exports;return module.exports}));
                 if ($('game-score')) $('game-score').textContent = m.score;
                 if ($('g24-score')) $('g24-score').textContent = m.score;
                 if ($('snake-score')) $('snake-score').textContent = m.score;
+                if ($('fs-score')) $('fs-score').textContent = m.score;
                 syncSnakeEntry(Number(m.score) > 0);
+                syncFsEntry(Number(m.score) > 0);
                 // 等级进度条 + 文字（数据由 C++ 下发，纯显示）
                 var pct = Math.max(0, Math.min(100, Number(m.progress) || 0));
                 var tip = m.progressTip || '';
@@ -312,10 +314,16 @@ if(__exports != exports)module.exports = exports;return module.exports}));
                 if ($('g24-entry-meta')) $('g24-entry-meta').textContent = '最高连胜 ' + m.bestStreak;
                 break;
             case 'snakeMeta':
-                syncSnakeEntry(m.canStart !== false, m.bestScore, m.bestLen);
+                syncSnakeEntry(m.canStart !== false, m.bestScore, m.bestLen, m.hasResume === true);
                 break;
             case 'snake':
                 renderSnake(m);
+                break;
+            case 'fsMeta':
+                syncFsEntry(m.canStart !== false, m.bestScore, m.bestLen, m.hasResume === true);
+                break;
+            case 'followSnake':
+                renderFollowSnake(m);
                 break;
             case 'aiChunk':
                 aiOnChunk(m);
@@ -485,7 +493,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
     var AI_DEFAULTS = {
         base: 'https://api.openai.com/v1',
         model: 'gpt-4o-mini',
-        prompt: '你是一位友善、耐心的AI助手，请用简洁清晰的中文回答问题。'
+        prompt: '你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。'
     };
     var AI_PRESETS = {
         openai:   { id: 'openai',   name: 'OpenAI',     base: 'https://api.openai.com/v1' },
@@ -509,6 +517,12 @@ if(__exports != exports)module.exports = exports;return module.exports}));
     var smartEggTimer = null;
     var aiReqSeq = 0;
     var aiPending = {};
+    var aiStats = {
+        detailOpen: false, // 「API 详情」开关是否打开
+        tokens: 0,         // 本会话已消耗 token 累计
+        run: null,         // 当前/最近一次请求的统计
+        timer: null
+    };
 
     // 通过 C++ WinHTTP 代发 API 请求：WebView2 以 NavigateToString 注入页面，
     // 处于 opaque origin，直连 LM Studio / Ollama 等本地接口会被 CORS 拦截。
@@ -690,6 +704,8 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         }
         if (cfg && Array.isArray(cfg.providers) && cfg.providers.length) {
             aiCfg = aiNormalize(cfg);
+            // 以 C++ 存档记录 12 下发的 aiPrompt 为准，避免旧 aiExtra 副本覆盖默认提示词
+            if (typeof m.aiPrompt === 'string') aiCfg.prompt = m.aiPrompt;
         } else {
             // 兼容旧版 12 记录存档：仅当旧存档确实保存过 API Key 时才迁移模型；
             // 全新安装（未配置）不产生任何默认模型
@@ -754,6 +770,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         var imgBtn = $('ai-image-btn');
         if (imgBtn) imgBtn.disabled = !(m && m.inputImage);
         if (!aiPendingImage) $('ai-attach').classList.add('hidden');
+        aiDetailRender();
     }
     function showChat() {
         $('ai-config').classList.add('hidden');
@@ -955,7 +972,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
                 html = '<code class="math-fallback">' + mdEscape(tex) + '</code>';
             }
             tokens.push(html);
-            return '@@MDTK' + idx + '@@';
+            return (display ? '@@MDTKB' : '@@MDTK') + idx + '@@';
         }
         while (i < n) {
             var c = src[i];
@@ -1005,6 +1022,11 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         } catch (e) {
             html = '<p>' + mdEscape(split.stable) + '</p>';
         }
+        // 块级公式独立成 div 并剥掉外层 <p>，避免段落与公式 margin 叠加造成过大空行
+        html = html.replace(/@@MDTKB(\d+)@@/g, function (m, k) {
+            return '<div class="md-math-block">' + (tokens[Number(k)] || '') + '</div>';
+        });
+        html = html.replace(/<p>\s*(<div class="md-math-block">[\s\S]*?<\/div>)\s*<\/p>/g, '$1');
         html = html.replace(/@@MDTK(\d+)@@/g, function (m, k) { return tokens[Number(k)] || ''; });
         if (split.pending) html += '<p class="md-pending">' + mdEscape(split.pending) + '</p>';
         return html;
@@ -1043,6 +1065,101 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         var s = String(text || ''), cjk = 0, ascii = 0;
         for (var i = 0; i < s.length; i++) (s.charCodeAt(i) > 0x2E80 ? cjk++ : ascii++);
         return Math.ceil(cjk * 1.1 + ascii / 3.5) + (imageCount || 0) * 768 + 4;
+    }
+    // 与 aiBuildMessages 使用同一套裁减口径，估算当前会占用的上下文 token
+    function aiContextUsage() {
+        var m = aiActiveModel() || makeModel(AI_DEFAULTS.model, AI_DEFAULTS.model);
+        var limit = Math.max(1024, Number(m.context) || 65536);
+        var reserve = Math.min(Math.max(64, Number(m.maxOutput) || 1024), limit - 256);
+        var budget = Math.max(256, limit - reserve);
+        var used = 0;
+        if (aiCfg && aiCfg.prompt && aiCfg.prompt.trim()) used += estTokens(aiCfg.prompt.trim());
+        for (var i = aiHistory.length - 1; i >= 0; i--) {
+            var h = aiHistory[i];
+            var imgs = (h.images && m.inputImage) ? h.images : [];
+            var t = estTokens(h.content, imgs.length);
+            if (used + t > budget && i < aiHistory.length - 1) break;
+            used += t;
+        }
+        return { used: used, limit: limit };
+    }
+    function aiStatsEstimate() {
+        var r = aiStats.run;
+        if (!r) return { total: aiStats.tokens, input: 0, out: 0 };
+        var out = (r.usage && typeof r.usage.completion_tokens === 'number') ? r.usage.completion_tokens : r.outTokens;
+        var input = (r.usage && typeof r.usage.prompt_tokens === 'number') ? r.usage.prompt_tokens : r.inputEst;
+        var total = (r.usage && typeof r.usage.total_tokens === 'number')
+            ? (r.baseTokens + r.usage.total_tokens)
+            : (r.baseTokens + input + out);
+        return { total: total, input: input, out: out };
+    }
+    function fmtNum(n) { return Math.round(n || 0).toLocaleString('zh-CN'); }
+    function aiDetailRender() {
+        var bar = $('ai-api-detail');
+        if (!bar) return;
+        var btn = $('ai-detail-btn');
+        if (btn) {
+            btn.classList.toggle('on', aiStats.detailOpen);
+            btn.setAttribute('aria-checked', aiStats.detailOpen ? 'true' : 'false');
+            if (btn.parentElement) btn.parentElement.classList.toggle('on', aiStats.detailOpen);
+        }
+        bar.classList.toggle('hidden', !aiStats.detailOpen);
+        if (!aiStats.detailOpen) return;
+        var est = aiStatsEstimate(), r = aiStats.run;
+        var toks = $('ai-detail-tokens'), speed = $('ai-detail-speed'), ctx = $('ai-detail-context');
+        if (toks) {
+            toks.textContent = fmtNum(est.total);
+            toks.title = '本次会话累计（输入约 ' + fmtNum(est.input) + ' / 输出约 ' + fmtNum(est.out) + '）';
+        }
+        var rate = null;
+        if (r && r.firstTokenMs) {
+            var sec = Math.max(0.05, ((r.done ? r.endMs : Date.now()) - r.firstTokenMs) / 1000);
+            rate = est.out / sec;
+        }
+        if (speed) speed.textContent = rate === null ? '—' : rate.toFixed(1);
+        if (ctx) {
+            var u = aiContextUsage();
+            var live = (r && !r.done) ? r.outTokens : 0;
+            var used = u.used + live;
+            ctx.textContent = fmtNum(used) + ' / ' + fmtNum(u.limit) + ' (' + (used / u.limit * 100).toFixed(1) + '%)';
+            ctx.title = '按当前模型上下文窗口估算：系统提示词 + 发送的历史消息' + (live ? ' + 正在生成的输出' : '');
+        }
+    }
+    function aiDetailStart(inputEst) {
+        aiStats.run = {
+            baseTokens: aiStats.tokens, inputEst: inputEst, outTokens: 0,
+            startMs: Date.now(), firstTokenMs: 0, endMs: 0, usage: null, done: false, stream: true
+        };
+        if (aiStats.timer) { clearInterval(aiStats.timer); aiStats.timer = null; }
+        if (aiStats.detailOpen) aiStats.timer = setInterval(aiDetailRender, 250);
+        aiDetailRender();
+    }
+    function aiDetailOut() {
+        var r = aiStats.run;
+        if (!r || r.done) return;
+        if (!r.firstTokenMs) r.firstTokenMs = Date.now();
+        r.outTokens++;
+        if (aiStats.detailOpen) aiDetailRender();
+    }
+    function aiDetailUsage(u) {
+        if (u && aiStats.run) aiStats.run.usage = u;
+    }
+    function aiDetailCommit(plainOutText) {
+        var r = aiStats.run;
+        if (!r || r.done) return;
+        r.done = true;
+        r.endMs = Date.now();
+        if (!r.stream && plainOutText) r.outTokens = estTokens(plainOutText);
+        var est = aiStatsEstimate();
+        aiStats.tokens = (est.out > 0 || (r.usage && r.usage.total_tokens)) ? est.total : r.baseTokens;
+        if (aiStats.timer) { clearInterval(aiStats.timer); aiStats.timer = null; }
+        aiDetailRender();
+    }
+    function aiDetailReset() {
+        if (aiStats.timer) { clearInterval(aiStats.timer); aiStats.timer = null; }
+        aiStats.tokens = 0;
+        aiStats.run = null;
+        aiDetailRender();
     }
     function aiBuildMessages() {
         var m = aiActiveModel() || makeModel(AI_DEFAULTS.model, AI_DEFAULTS.model);
@@ -1174,6 +1291,8 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         };
         if (m.maxOutput > 0) body.max_tokens = m.maxOutput;
         if (m.reasoning) body.reasoning_effort = 'medium';
+        aiDetailStart(aiContextUsage().used);
+        var plainOutText = '';
 
         var full = '', thinkFull = '', sseBuf = '', started = false, streamErr = null;
         var thinkBox = null, contentNode = null;
@@ -1194,36 +1313,38 @@ if(__exports != exports)module.exports = exports;return module.exports}));
             }
         }
         // 思考型模型（qwen3.5 / DeepSeek-R1 等）会先返回 reasoning_content，
-        // 逐字显示在淡色「思考过程」区，避免长时间只看到「正在思考…」而误判为卡死
+        // 以可折叠的 Markdown + LaTeX 富文本逐字显示，结束后自动收起、点标题可展开
+        function renderThinkBody() {
+            if (!thinkBox) return;
+            var bd = thinkBox.querySelector('.chat-think-body');
+            var html = MD_RENDER_OK ? aiRichHtml(thinkFull) : null;
+            if (html !== null) bd.innerHTML = html;
+            else bd.textContent = thinkFull;
+        }
+        function renderThinkFinal() {
+            if (!thinkBox) return;
+            thinkBox.removeAttribute('open'); // 结束后自动折叠，点标题可展开
+            renderThinkBody();
+        }
         function pushThink(piece) {
             if (typeof piece !== 'string' || !piece) return;
             if (!thinkBox) {
-                thinkBox = document.createElement('div');
+                thinkBox = document.createElement('details');
                 thinkBox.className = 'chat-think';
-                var lbl = document.createElement('div');
+                thinkBox.open = true; // 流式期间保持展开，逐字可见
+                var lbl = document.createElement('summary');
                 lbl.className = 'chat-think-label';
                 lbl.textContent = '💭 思考过程';
                 var bd = document.createElement('div');
-                bd.className = 'chat-think-body';
+                bd.className = 'chat-think-body chat-content';
                 thinkBox.appendChild(lbl);
                 thinkBox.appendChild(bd);
                 typing.bubble.textContent = '';
                 typing.bubble.insertBefore(thinkBox, typing.bubble.firstChild);
             }
             thinkFull += piece;
-            thinkBox.querySelector('.chat-think-body').appendChild(document.createTextNode(piece));
-            scrollBottom();
-        }
-        var richTimer = null;
-        function renderStreamRich() {
-            richTimer = null;
-            if (!contentNode) return;
-            if (MD_RENDER_OK) {
-                var html = aiRichHtml(full);
-                if (html !== null) contentNode.innerHTML = html;
-            } else {
-                contentNode.textContent = full;
-            }
+            if (MD_RENDER_OK) renderThinkBody(); // 每个 token 到达即逐字渲染
+            else thinkBox.querySelector('.chat-think-body').appendChild(document.createTextNode(piece));
             scrollBottom();
         }
         function pushPiece(piece) {
@@ -1231,15 +1352,16 @@ if(__exports != exports)module.exports = exports;return module.exports}));
             ensureContentNode();
             full += piece;
             if (MD_RENDER_OK) {
-                // 节流刷新富文本：仍逐字出现，同时避免半截公式/语法造成闪烁
-                if (!richTimer) richTimer = setTimeout(renderStreamRich, full.length > 6000 ? 120 : 30);
+                // 每个 token 到达立即渲染富文本，保持逐字输出且无半截公式闪烁
+                var html = aiRichHtml(full);
+                if (html !== null) contentNode.innerHTML = html;
             } else {
                 contentNode.appendChild(document.createTextNode(piece));
             }
             scrollBottom();
         }
         function renderFinal(content, tagText) {
-            if (richTimer) { clearTimeout(richTimer); richTimer = null; }
+            renderThinkFinal();
             typing.bubble.textContent = '';
             if (thinkBox) typing.bubble.appendChild(thinkBox);
             if (content) {
@@ -1266,14 +1388,15 @@ if(__exports != exports)module.exports = exports;return module.exports}));
             var j = null;
             try { j = JSON.parse(payload); } catch (e) { return; }
             if (j.error) { streamErr = j.error.message || String(j.error); return; }
+            if (j.usage) aiDetailUsage(j.usage);
             var ch = j.choices && j.choices[0];
             if (!ch) return;
             var d = ch.delta || ch.text;
-            if (typeof d === 'string') pushPiece(d);
+            if (typeof d === 'string') { aiDetailOut(); pushPiece(d); }
             else if (d) {
                 var think = d.reasoning_content || d.reasoning || d.thinking;
-                if (typeof think === 'string') pushThink(think);
-                if (typeof d.content === 'string') pushPiece(d.content);
+                if (typeof think === 'string') { aiDetailOut(); pushThink(think); }
+                if (typeof d.content === 'string') { aiDetailOut(); pushPiece(d.content); }
             }
         }
         function onChunk(delta) {
@@ -1305,6 +1428,10 @@ if(__exports != exports)module.exports = exports;return module.exports}));
                     try { data = JSON.parse(text); } catch (e) {}
                     var msg = data && data.choices && data.choices[0] && data.choices[0].message;
                     if (msg) {
+                        if (data.usage) aiDetailUsage(data.usage);
+                        if (aiStats.run) aiStats.run.stream = false;
+                        plainOutText = (typeof msg.reasoning_content === 'string' ? msg.reasoning_content : '') +
+                                       (typeof msg.content === 'string' ? msg.content : '');
                         if (typeof msg.reasoning_content === 'string') pushThink(msg.reasoning_content);
                         if (typeof msg.content === 'string') pushPiece(msg.content);
                     } else {
@@ -1339,6 +1466,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
                 }
             }
         }).finally(function () {
+            aiDetailCommit(plainOutText);
             aiAbort = null;
             aiSetBusy(false);
         });
@@ -1412,6 +1540,12 @@ if(__exports != exports)module.exports = exports;return module.exports}));
     }
 
     $('ai-status').addEventListener('click', openAiConfig);
+    $('ai-detail-btn').addEventListener('click', function () {
+        aiStats.detailOpen = !aiStats.detailOpen;
+        if (aiStats.detailOpen && aiStats.run && !aiStats.run.done && !aiStats.timer)
+            aiStats.timer = setInterval(aiDetailRender, 250);
+        aiDetailRender();
+    });
     $('ai-settings-btn').addEventListener('click', openAiConfig);
     $('ai-config-cancel').addEventListener('click', function () { closeAiConfig(); });
     $('ai-config-save').addEventListener('click', function () { persistAiConfig(); closeAiConfig(); });
@@ -1526,6 +1660,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); aiSend(); }
     });
     $('ai-clear-btn').addEventListener('click', function () {
+        aiDetailReset();
         aiHistory = [];
         aiPendingImage = null;
         $('ai-attach').classList.add('hidden');
@@ -1563,30 +1698,50 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         action('page', { page: 'settings' });
     });
 
-    // ---------- 24点（游戏区内独立页面）：玩法逻辑全在 C++ ----------
+    // ---------- 24点（游戏区内独立页面）：点击牌 → 运算符 → 牌，逻辑全在 C++ ----------
     var SUITS = ['♠', '♥', '♣', '♦'];
+    var g24TileSig = '';
     function renderGame24(m) {
         var holder = $('g24-cards');
         if (holder) {
-            holder.classList.remove('flash-ok', 'shake');
-            holder.innerHTML = '';
-            (m.cards || []).forEach(function (n, idx) {
-                var suit = SUITS[idx % SUITS.length];
-                var el = document.createElement('span');
-                el.className = 'g24-card' + (idx === 1 || idx === 3 ? ' red' : '');
-                var top = document.createElement('i');
-                top.className = 'suit'; top.textContent = suit;
-                var num = document.createElement('b');
-                num.textContent = n;
-                var corner = document.createElement('i');
-                corner.className = 'suit corner'; corner.textContent = suit;
-                el.appendChild(top); el.appendChild(num); el.appendChild(corner);
-                holder.appendChild(el);
-            });
-            void holder.offsetWidth; // 重排以重启动画
-            if (m.ok) holder.classList.add('flash-ok');
-            else if (m.feedback) holder.classList.add('shake');
+            var tiles = m.tiles || [];
+            var isReady = tiles.length === 1 && String(tiles[0].t) === '24';
+            var sig = tiles.map(function (t) { return t.n + '/' + t.d; }).join(',');
+            if (m.deal || sig !== g24TileSig) {
+                // 仅在牌面真正变化或发新题时重建牌面，避免每次点击都重播动画
+                g24TileSig = sig;
+                holder.innerHTML = '';
+                tiles.forEach(function (tile, idx) {
+                    var suit = SUITS[idx % SUITS.length];
+                    var frac = Number(tile.d) !== 1;
+                    var el = document.createElement('button');
+                    el.type = 'button';
+                    el.className = 'g24-card' + (idx === 1 || idx === 3 ? ' red' : '') +
+                        (idx === m.selected ? ' selected' : '') + (isReady ? ' ready' : '') +
+                        (frac ? ' fraction' : '');
+                    el.setAttribute('data-g24card', String(idx));
+                    var top = document.createElement('i');
+                    top.className = 'suit'; top.textContent = suit;
+                    var num = document.createElement('b');
+                    num.textContent = tile.t;
+                    var corner = document.createElement('i');
+                    corner.className = 'suit corner'; corner.textContent = suit;
+                    el.appendChild(top); el.appendChild(num); el.appendChild(corner);
+                    holder.appendChild(el);
+                });
+                holder.classList.remove('dealing');
+                if (m.deal) { void holder.offsetWidth; holder.classList.add('dealing'); }
+            } else {
+                holder.querySelectorAll('[data-g24card]').forEach(function (el) {
+                    var idx = Number(el.getAttribute('data-g24card'));
+                    el.classList.toggle('selected', idx === m.selected);
+                    el.classList.toggle('ready', isReady);
+                });
+            }
         }
+        document.querySelectorAll('[data-g24op]').forEach(function (btn) {
+            btn.classList.toggle('selected', btn.getAttribute('data-g24op') === m.op);
+        });
         if ($('g24-streak')) $('g24-streak').textContent = m.streak;
         if ($('g24-best')) $('g24-best').textContent = m.bestStreak;
         if ($('g24-solved')) $('g24-solved').textContent = m.solved;
@@ -1601,44 +1756,34 @@ if(__exports != exports)module.exports = exports;return module.exports}));
             hint.textContent = m.hint || '';
             hint.classList.toggle('hidden', !m.hint);
         }
-        if ($('g24-input')) { $('g24-input').value = ''; $('g24-input').focus(); }
-    }
-    function submitGame24() {
-        var inp = $('g24-input');
-        if (!inp) return;
-        var v = inp.value.trim();
-        if (v !== '') action('game24Submit', { expr: v });
     }
     if ($('g24-entry')) $('g24-entry').addEventListener('click', function () {
         action('page', { page: 'game-24' });
     });
-    if ($('g24-submit')) $('g24-submit').addEventListener('click', submitGame24);
-    if ($('g24-input')) $('g24-input').addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); submitGame24(); }
+    if ($('g24-cards')) $('g24-cards').addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('[data-g24card]') : null;
+        if (btn) action('game24Pick', { i: Number(btn.getAttribute('data-g24card')) });
     });
+    document.querySelectorAll('[data-g24op]').forEach(function (btn) {
+        btn.addEventListener('click', function () { action('game24Op', { op: btn.getAttribute('data-g24op') }); });
+    });
+    if ($('g24-undo')) $('g24-undo').addEventListener('click', function () { action('game24Undo'); });
+    if ($('g24-reset')) $('g24-reset').addEventListener('click', function () { action('game24Reset'); });
+    if ($('g24-submit')) $('g24-submit').addEventListener('click', function () { action('game24Submit'); });
     if ($('g24-hint-btn')) $('g24-hint-btn').addEventListener('click', function () { action('game24Hint'); });
     if ($('g24-skip')) $('g24-skip').addEventListener('click', function () { action('game24Skip'); });
-    document.querySelectorAll('[data-ins]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-            var inp = $('g24-input');
-            if (!inp) return;
-            var ins = btn.getAttribute('data-ins');
-            if (ins === 'back') inp.value = inp.value.slice(0, -1);
-            else if (ins === 'clear') inp.value = '';
-            else inp.value += ins;
-            inp.focus();
-        });
-    });
 
     // ---------- 贪吃蛇（消耗积分区独立页面）：逻辑、计时扣费全在 C++ ----------
-    function syncSnakeEntry(canStart, bestScore, bestLen) {
+    function syncSnakeEntry(canStart, bestScore, bestLen, hasResume) {
         if (bestScore !== undefined) syncSnakeEntry._bestScore = bestScore;
         if (bestLen !== undefined) syncSnakeEntry._bestLen = bestLen;
+        if (hasResume !== undefined) syncSnakeEntry._hasResume = hasResume;
         var entry = $('snake-entry');
         if (entry) entry.classList.toggle('disabled', !canStart);
         var meta = $('snake-entry-meta');
         if (meta) meta.textContent = canStart
-            ? '最佳 ' + (syncSnakeEntry._bestScore || 0) + ' · 最长 ' + (syncSnakeEntry._bestLen || 0)
+            ? ((syncSnakeEntry._hasResume ? '残局待续 · ' : '') +
+                '最佳 ' + (syncSnakeEntry._bestScore || 0) + ' · 最长 ' + (syncSnakeEntry._bestLen || 0))
             : '积分不足';
         if ($('snake-best')) $('snake-best').textContent = syncSnakeEntry._bestScore || 0;
     }
@@ -1704,16 +1849,17 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         var overlay = $('snake-overlay');
         var icon = $('snake-overlay-icon'), title = $('snake-overlay-title');
         var desc = $('snake-overlay-desc'), btn = $('snake-overlay-btn');
-        var pauseBtn = $('snake-pause-btn');
+        var pauseBtn = $('snake-pause-btn'), newBtn = $('snake-new-btn');
         var state = m.state || 'nofunds';
         renderSnake._state = state;
+        if (newBtn) newBtn.disabled = (state === 'nofunds' || (state === 'over' && (Number(window.__score) || 0) <= 0));
         if (state === 'playing') {
             overlay.classList.add('hidden');
             if (pauseBtn) { pauseBtn.textContent = '⏸ 暂停'; pauseBtn.disabled = false; }
         } else if (state === 'paused') {
             overlay.classList.remove('hidden');
             icon.textContent = '⏸'; title.textContent = '已暂停';
-            desc.textContent = '计时已停止，不扣积分。按空格或点下方按钮继续。';
+            desc.textContent = '计时已停止，不扣积分；未死亡残局已自动保存。按空格或点下方按钮继续。';
             btn.textContent = '▶ 继续游戏';
             if (pauseBtn) { pauseBtn.textContent = '▶ 继续'; pauseBtn.disabled = false; }
         } else if (state === 'over') {
@@ -1742,9 +1888,167 @@ if(__exports != exports)module.exports = exports;return module.exports}));
     if ($('snake-pause-btn')) $('snake-pause-btn').addEventListener('click', function () {
         action('snakePause');
     });
+    if ($('snake-new-btn')) $('snake-new-btn').addEventListener('click', function () {
+        if ((Number(window.__score) || 0) <= 0) {
+            showToast('积分不足，无法开始消耗积分的游戏');
+            return;
+        }
+        action('snakeNew');
+    });
     if ($('snake-overlay-btn')) $('snake-overlay-btn').addEventListener('click', function () {
         if (renderSnake._state === 'paused') action('snakePause');
         else if (renderSnake._state === 'over' && (Number(window.__score) || 0) > 0) action('snakeStart');
+        else action('page', { page: 'game' });
+    });
+
+    // ---------- 跟随贪吃蛇：鼠标引导自由游动，逻辑全在 C++ ----------
+    var FS_NS = 'http://www.w3.org/2000/svg';
+    function syncFsEntry(canStart, bestScore, bestLen, hasResume) {
+        if (bestScore !== undefined) syncFsEntry._bestScore = bestScore;
+        if (bestLen !== undefined) syncFsEntry._bestLen = bestLen;
+        if (hasResume !== undefined) syncFsEntry._hasResume = hasResume;
+        var entry = $('fs-entry');
+        if (entry) entry.classList.toggle('disabled', !canStart);
+        var meta = $('fs-entry-meta');
+        if (meta) meta.textContent = canStart
+            ? ((syncFsEntry._hasResume ? '残局待续 · ' : '') + '最佳 ' + (syncFsEntry._bestScore || 0))
+            : '积分不足';
+    }
+    function renderFollowSnake(m) {
+        var stage = $('fs-stage');
+        if (!stage) return;
+        var w = m.w || 400, h = m.h || 300;
+        var body = m.body || [];
+        if (!renderFollowSnake._ready) {
+            renderFollowSnake._ready = true;
+            renderFollowSnake._dots = [];
+            renderFollowSnake._bodyG = document.createElementNS(FS_NS, 'g');
+            stage.appendChild(renderFollowSnake._bodyG);
+            renderFollowSnake._food = document.createElementNS(FS_NS, 'circle');
+            renderFollowSnake._food.setAttribute('r', '7');
+            renderFollowSnake._food.setAttribute('class', 'fs-food-dot');
+            stage.appendChild(renderFollowSnake._food);
+            renderFollowSnake._head = document.createElementNS(FS_NS, 'circle');
+            renderFollowSnake._head.setAttribute('r', '9');
+            renderFollowSnake._head.setAttribute('class', 'fs-head-dot');
+            stage.appendChild(renderFollowSnake._head);
+            renderFollowSnake._eyeL = document.createElementNS(FS_NS, 'circle');
+            renderFollowSnake._eyeR = document.createElementNS(FS_NS, 'circle');
+            renderFollowSnake._eyeL.setAttribute('r', '2');
+            renderFollowSnake._eyeR.setAttribute('r', '2');
+            renderFollowSnake._eyeL.setAttribute('class', 'fs-eye');
+            renderFollowSnake._eyeR.setAttribute('class', 'fs-eye');
+            stage.appendChild(renderFollowSnake._eyeL);
+            stage.appendChild(renderFollowSnake._eyeR);
+        }
+        var dots = renderFollowSnake._dots;
+        while (dots.length < body.length) {
+            var c = document.createElementNS(FS_NS, 'circle');
+            c.setAttribute('class', 'fs-body-dot');
+            renderFollowSnake._bodyG.appendChild(c);
+            dots.push(c);
+        }
+        for (var i = 0; i < dots.length; ++i) {
+            if (i > 0 && i < body.length) {
+                dots[i].style.display = '';
+                dots[i].setAttribute('cx', body[i][0]);
+                dots[i].setAttribute('cy', body[i][1]);
+                dots[i].setAttribute('r', String(Math.max(4, 7.5 - (i / Math.max(1, body.length)) * 3)));
+            } else dots[i].style.display = 'none';
+        }
+        var head = body[0] || [w / 2, h / 2];
+        var prev = body[1] || [head[0] - 1, head[1]];
+        var ang = Math.atan2(head[1] - prev[1], head[0] - prev[0]);
+        var ex = Math.cos(ang), ey = Math.sin(ang), px = -ey, py = ex;
+        renderFollowSnake._head.setAttribute('cx', head[0]);
+        renderFollowSnake._head.setAttribute('cy', head[1]);
+        renderFollowSnake._eyeL.setAttribute('cx', head[0] + ex * 3 + px * 3.4);
+        renderFollowSnake._eyeL.setAttribute('cy', head[1] + ey * 3 + py * 3.4);
+        renderFollowSnake._eyeR.setAttribute('cx', head[0] + ex * 3 - px * 3.4);
+        renderFollowSnake._eyeR.setAttribute('cy', head[1] + ey * 3 - py * 3.4);
+        var food = m.food || [-1, -1];
+        renderFollowSnake._food.style.display = (food[0] >= 0 && food[1] >= 0) ? '' : 'none';
+        renderFollowSnake._food.setAttribute('cx', food[0]);
+        renderFollowSnake._food.setAttribute('cy', food[1]);
+
+        if ($('fs-time')) $('fs-time').textContent = (m.time || 0) + 's';
+        if ($('fs-score-val')) $('fs-score-val').textContent = m.score || 0;
+        if ($('fs-len')) $('fs-len').textContent = m.len || 0;
+        if ($('fs-best')) $('fs-best').textContent = m.bestScore || 0;
+        var bar = $('fs-timebar');
+        if (bar) {
+            var pct = m.startScore > 0 ? Math.max(0, Math.min(100, (m.time || 0) / m.startScore * 100)) : 0;
+            bar.style.width = pct + '%';
+            bar.classList.toggle('low', pct <= 20);
+        }
+        var overlay = $('fs-overlay');
+        var icon = $('fs-overlay-icon'), title = $('fs-overlay-title');
+        var desc = $('fs-overlay-desc'), btn = $('fs-overlay-btn');
+        var pauseBtn = $('fs-pause-btn'), newBtn = $('fs-new-btn');
+        var state = m.state || 'nofunds';
+        renderFollowSnake._state = state;
+        if (newBtn) newBtn.disabled = (state === 'nofunds' || (state === 'over' && (Number(window.__score) || 0) <= 0));
+        if (state === 'playing') {
+            overlay.classList.add('hidden');
+            if (pauseBtn) { pauseBtn.textContent = '⏸ 暂停'; pauseBtn.disabled = false; }
+        } else if (state === 'paused') {
+            overlay.classList.remove('hidden');
+            icon.textContent = '⏸'; title.textContent = '已暂停';
+            desc.textContent = '计时已停止，不扣积分；未结束残局已自动保存。按空格或点下方按钮继续。';
+            btn.textContent = '▶ 继续游戏';
+            if (pauseBtn) { pauseBtn.textContent = '▶ 继续'; pauseBtn.disabled = false; }
+        } else if (state === 'over') {
+            overlay.classList.remove('hidden');
+            icon.textContent = (m.reason || '').indexOf('自己') >= 0 ? '💥' : '🏁';
+            title.textContent = '本局结束';
+            desc.textContent = (m.reason || '') + ' · 本局得分 ' + (m.score || 0) +
+                ' · 消耗 ' + (m.spent || 0) + ' 积分 · 历史最佳 ' + (m.bestScore || 0);
+            var hasScore = (Number(window.__score) || 0) > 0;
+            btn.textContent = hasScore ? '再来一局' : '返回游戏页';
+            if (pauseBtn) { pauseBtn.textContent = '⏸ 暂停'; pauseBtn.disabled = true; }
+        } else {
+            overlay.classList.remove('hidden');
+            icon.textContent = '🪙'; title.textContent = '积分不足';
+            desc.textContent = '当前积分 ≤ 0，无法开始消耗积分的游戏。请先到「增加积分区」赚取积分。';
+            btn.textContent = '返回游戏页';
+            if (pauseBtn) { pauseBtn.textContent = '⏸ 暂停'; pauseBtn.disabled = true; }
+        }
+    }
+    if ($('fs-entry')) $('fs-entry').addEventListener('click', function () {
+        if ((Number(window.__score) || 0) <= 0) {
+            showToast('积分不足，无法开始消耗积分的游戏');
+            return;
+        }
+        action('page', { page: 'game-snake-follow' });
+    });
+    if ($('fs-stage')) {
+        var lastFsMove = 0;
+        var fsReport = function (e) {
+            if (window.__currentPage !== 'game-snake-follow') return;
+            var now = Date.now();
+            if (now - lastFsMove < 30) return;
+            lastFsMove = now;
+            var rect = $('fs-stage').getBoundingClientRect();
+            var x = (e.clientX - rect.left) * 400 / Math.max(1, rect.width);
+            var y = (e.clientY - rect.top) * 300 / Math.max(1, rect.height);
+            action('fsPos', { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
+        };
+        $('fs-stage').addEventListener('pointermove', fsReport);
+        $('fs-stage').addEventListener('pointerdown', fsReport);
+    }
+    if ($('fs-pause-btn')) $('fs-pause-btn').addEventListener('click', function () {
+        action('fsPause');
+    });
+    if ($('fs-new-btn')) $('fs-new-btn').addEventListener('click', function () {
+        if ((Number(window.__score) || 0) <= 0) {
+            showToast('积分不足，无法开始消耗积分的游戏');
+            return;
+        }
+        action('fsNew');
+    });
+    if ($('fs-overlay-btn')) $('fs-overlay-btn').addEventListener('click', function () {
+        if (renderFollowSnake._state === 'paused') action('fsPause');
+        else if (renderFollowSnake._state === 'over' && (Number(window.__score) || 0) > 0) action('fsStart');
         else action('page', { page: 'game' });
     });
 
@@ -1759,7 +2063,9 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         if (dir) { e.preventDefault(); action('snakeDir', { dir: dir }); return; }
         if (e.code === 'Space' || e.key === ' ') {
             e.preventDefault();
-            if (renderSnake._state === 'playing' || renderSnake._state === 'paused') action('snakePause');
+            if (window.__currentPage === 'game-snake-follow') {
+                if (renderFollowSnake._state === 'playing' || renderFollowSnake._state === 'paused') action('fsPause');
+            } else if (renderSnake._state === 'playing' || renderSnake._state === 'paused') action('snakePause');
         }
     });
 
@@ -1770,7 +2076,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         var p = window.__currentPage;
         var target = 'home';
         if (p === 'about' || p === 'personalize' || p === 'update' || p === 'help' || p === 'thanks') target = 'settings';
-        else if (p === 'game-24' || p === 'game-snake') target = 'game';
+        else if (p === 'game-24' || p === 'game-snake' || p === 'game-snake-follow') target = 'game';
         action('page', { page: target });
     });
 
