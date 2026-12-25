@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<canvas id="dyn-bg" aria-hidden="true"></canvas>
 <div class="app" id="app">
     <!-- 启动页 -->
     <section class="page active" id="page-home">
@@ -413,6 +414,15 @@
                             <span class="game-entry-meta" id="g24-entry-meta">最高连胜 0</span>
                             <b class="game-entry-arrow">›</b>
                         </button>
+                        <button type="button" class="game-entry" id="mole-entry" title="进入 口算打地鼠 页面">
+                            <span class="game-entry-icon">🔨</span>
+                            <span class="game-entry-main">
+                                <b>口算打地鼠</b>
+                                <small>看算式打正确答案 · 每题一次机会</small>
+                            </span>
+                            <span class="game-entry-meta" id="mole-entry-meta">最高连胜 0</span>
+                            <b class="game-entry-arrow">›</b>
+                        </button>
                     </div>
                 </section>
                 <section class="game-zone" id="zone-spend">
@@ -486,6 +496,64 @@
                         <button type="button" class="btn ghost" id="g24-hint-btn">💡 提示（得分减半）</button>
                         <button type="button" class="btn ghost" id="g24-skip">⏭ 跳过本题</button>
                     </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 口算打地鼠（游戏区内的独立页面，同一窗口内切换） -->
+    <section class="page" id="page-game-whack">
+        <header class="subbar">
+            <button class="back-btn" data-back="game">‹ 返回</button>
+            <h2>🔨 口算打地鼠</h2>
+            <div class="sub-score">当前积分 <b id="mole-score">0</b></div>
+        </header>
+        <div class="center-stage">
+            <div class="mole-page">
+                <div class="mole-intro">
+                    <h2>看准算式，点击地洞里冒出的<em>正确答案</em></h2>
+                    <p>每题只有一次机会 · 无论对错直接进入下一题（答错或超时连胜归零、不扣分）· 基础 +10 分，连击每题再 +2（上限 +20）</p>
+                </div>
+
+                <div class="mole-stats-bar">
+                    <div class="mole-stat"><span>当前连胜</span><b id="mole-streak">0</b></div>
+                    <div class="mole-stat"><span>最高连胜</span><b id="mole-best">0</b></div>
+                    <div class="mole-stat"><span>本局打中</span><b id="mole-hits">0</b></div>
+                    <div class="mole-stat"><span>累计打中</span><b id="mole-total">0</b></div>
+                </div>
+
+                <div class="mole-question-box">
+                    <div class="mole-question" id="mole-question">— = ?</div>
+                    <div class="mole-timer-row">
+                        <span class="mole-timer-label">剩余时间</span>
+                        <div class="mole-timebar"><div class="mole-timebar-fill" id="mole-timebar"></div></div>
+                        <b class="mole-left" id="mole-left">5.0s</b>
+                    </div>
+                </div>
+
+                <div class="mole-board" id="mole-board">
+                    <div class="mole-hole" data-molecell="0"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="1"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="2"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="3"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="4"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="5"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="6"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="7"><span class="mole-candidate"></span></div>
+                    <div class="mole-hole" data-molecell="8"><span class="mole-candidate"></span></div>
+                    <div class="snake-overlay" id="mole-overlay">
+                        <div class="snake-overlay-card">
+                            <div class="snake-overlay-icon" id="mole-overlay-icon">🔨</div>
+                            <h3 id="mole-overlay-title">本局成绩</h3>
+                            <p id="mole-overlay-desc">统计本局打中题数与最高连胜。</p>
+                            <button type="button" class="btn primary" id="mole-overlay-btn">再来一局</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mole-feedback" id="mole-feedback"></div>
+                <div class="snake-controls" style="justify-content:center;margin-top:6px">
+                    <button type="button" class="btn ghost" id="mole-finish-btn">🏁 结束本局</button>
                 </div>
             </div>
         </div>
@@ -622,7 +690,7 @@
                 <h3>Student-Nightmare-Neo</h3>
                 <p>基于 WebView2 的学生数学口算练习程序，完全离线，界面使用 HTML/CSS/JS 构建。</p>
                 <div class="about-table">
-                    <div><span>版本</span><b id="about-version">1.1.0</b></div>
+                    <div><span>版本</span><b id="about-version">1.2.0</b></div>
                     <div><span>作者</span><b>Francis442024</b></div>
                     <div><span>许可证</span><b>GPL-3.0</b></div>
                     <div><span>技术</span><b>WebView2 + C++</b></div>
@@ -646,6 +714,29 @@
                     <button class="theme-swatch" data-theme="light"><span class="swatch" style="background:#f5f7fb"></span>浅色</button>
                     <button class="theme-swatch" data-theme="green"><span class="swatch" style="background:#0e2a1f"></span>深绿</button>
                     <button class="theme-swatch" data-theme="blue"><span class="swatch" style="background:#dbeafe"></span>浅蓝</button>
+                </div>
+                <div class="dyn-bg-row">
+                    <div class="dyn-bg-copy">
+                        <b>✨ 动态背景</b>
+                        <small>背景光斑随主题随机、柔和地流动；关闭即暂停在当前画面</small>
+                    </div>
+                    <label class="ai-detail-toggle dyn-bg-toggle" id="dyn-bg-toggle">
+                        <button type="button" class="ai-detail-btn" id="dyn-bg-btn" role="switch" aria-checked="false" aria-label="动态背景"></button>
+                    </label>
+                </div>
+                <div class="dyn-bg-row glass-row" id="glass-row">
+                    <div class="dyn-bg-copy">
+                        <b>🪟 液态玻璃 <span class="beta-badge">Beta</span></b>
+                        <small>所有卡片启用折射、镜面高光与边缘光泽，强度可自由调节</small>
+                    </div>
+                    <label class="ai-detail-toggle dyn-bg-toggle" id="glass-toggle">
+                        <button type="button" class="ai-detail-btn" id="glass-btn" role="switch" aria-checked="false" aria-label="液态玻璃"></button>
+                    </label>
+                </div>
+                <div class="glass-strength-row" id="glass-strength-row">
+                    <span>效果强度</span>
+                    <input type="range" id="glass-strength" min="0" max="100" step="1" value="65" aria-label="液态玻璃效果强度">
+                    <output id="glass-strength-val">65%</output>
                 </div>
             </div>
         </div>

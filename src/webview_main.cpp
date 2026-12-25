@@ -168,6 +168,7 @@ static void RenderToast(const std::string& text);
 static void RenderSmart(const std::string& text);
 static void Render(const std::string& json);
 static void RenderGame24Meta();
+static void RenderMoleMeta();
 static void RenderSnakeMeta();
 static void SnakeClearResume();
 static void FsClearResume();
@@ -412,6 +413,9 @@ static Question MakeHomeworkQuestion(const std::string& types, int max, bool exa
 // ---------- 游戏状态 ----------
 static const int SNAKE_W = 20, SNAKE_H = 15; // 经典贪吃蛇棋盘列数/行数
 static const int FS_W = 400, FS_H = 300;     // 跟随贪吃蛇自由活动区逻辑尺寸（SVG viewBox）
+static const int MOLE_CELLS = 9;             // 口算打地鼠：3×3 地洞
+static const int MOLE_TIME_MS = 5000;        // 每题限时 5 秒
+static const int MOLE_TICK_MS = 100;         // 100ms 倒计时刷新
 
 // 24点点击合并式牌面：精确有理数（约分后分母恒为正），除法结果直接显示分数
 struct G24Tile { int64_t num = 0, den = 1; };
@@ -440,6 +444,9 @@ struct GameState {
     bool testActive = false;
     // 用户设置（与进度一起集中存进 data.dat，重启后恢复）
     std::string theme = "auto";       // auto/light/dark/green/blue
+    bool dynBg = false;               // 动态背景开关（打开后光斑随机流动，关闭暂停在当前画面）
+    bool liquidGlass = false;         // BetaUI 液态玻璃开关（所有卡片折射+镜面高光）
+    int glassStrength = 65;           // 液态玻璃效果强度 0~100
     int hwCount = 100;                // 作业题目数量
     std::string hwTypes = "+-*/";     // 作业题型
     int hwMax = 50;                   // 作业数字范围（难度）
@@ -503,6 +510,24 @@ struct GameState {
     bool fsOver = false;
     std::string fsOverReason;
     std::string fsResumeData;   // 未结束残局（空表示无残局）
+    // 口算打地鼠（增加积分区第二款；每题一次机会，无论对错直接下一题；存档 game_saves/gamewhack.dat）
+    Question moleQ;
+    std::vector<std::string> moleOptions; // 9 个地洞的候选答案（空串表示没有冒出）
+    int moleCorrectCell = -1;
+    int moleUpCount = 5;        // 每题冒出的候选数（含 1 个正确答案）
+    int moleStreak = 0;         // 当前连胜
+    int moleHits = 0;           // 本局打中题数
+    int moleLeftMs = MOLE_TIME_MS;
+    int moleRound = 0;          // 题号（前端据此识别新题）
+    int moleHitCell = -1;       // 最近点击的洞口（-1 表示无）
+    bool moleLastOk = false;
+    int moleLastReward = 0;
+    int64_t moleBestStreak = 0;
+    int64_t moleBestHits = 0;
+    int64_t moleTotalHits = 0;
+    bool moleActive = false;
+    bool moleOver = false;
+    std::string moleOverReason;
 };
 static GameState g;
 
@@ -582,7 +607,10 @@ enum DataKey : uint8_t {
     DK_AI_BASE = 10,
     DK_AI_MODEL = 11,
     DK_AI_PROMPT = 12,
-    DK_AI_EXTRA = 13
+    DK_AI_EXTRA = 13,
+    DK_DYN_BG = 14,
+    DK_LIQUID_GLASS = 15,
+    DK_GLASS_STRENGTH = 16
 };
 enum DataType : uint8_t { DT_INT = 0, DT_STR = 1 };
 
@@ -631,6 +659,9 @@ static void SaveData() {
     AppendIntRec(rec, DK_SCORE, g.score);
     AppendIntRec(rec, DK_CORRECT, g.challengeCorrect);
     AppendStrRec(rec, DK_THEME, g.theme);
+    AppendIntRec(rec, DK_DYN_BG, g.dynBg ? 1 : 0);
+    AppendIntRec(rec, DK_LIQUID_GLASS, g.liquidGlass ? 1 : 0);
+    AppendIntRec(rec, DK_GLASS_STRENGTH, g.glassStrength);
     AppendIntRec(rec, DK_HW_COUNT, g.hwCount);
     AppendStrRec(rec, DK_HW_TYPES, g.hwTypes);
     AppendIntRec(rec, DK_HW_MAX, g.hwMax);
@@ -642,7 +673,7 @@ static void SaveData() {
     AppendStrRec(rec, DK_AI_PROMPT, g.aiPrompt);
     AppendStrRec(rec, DK_AI_EXTRA, g.aiExtra);
 
-    const int REC_COUNT = 13;
+    const int REC_COUNT = 16;
     std::string body;
     PutU32(body, DATA_MAGIC);
     PutU32(body, DATA_VERSION);
@@ -761,6 +792,9 @@ static bool LoadData() {
             switch (key) {
             case DK_SCORE: g.score = v; break;
             case DK_CORRECT: g.challengeCorrect = v; break;
+            case DK_DYN_BG: g.dynBg = (v != 0); break;
+            case DK_LIQUID_GLASS: g.liquidGlass = (v != 0); break;
+            case DK_GLASS_STRENGTH: g.glassStrength = (int)std::max<int64_t>(0, std::min<int64_t>(100, v)); break;
             case DK_HW_COUNT: g.hwCount = (int)v; break;
             case DK_HW_MAX: g.hwMax = (int)v; break;
             case DK_HW_EXACT: g.hwExact = (v != 0); break;
@@ -1262,7 +1296,10 @@ static void RenderToast(const std::string& text) {
 // 下发已保存的用户设置（主题 + 作业偏好 + 人工智能 API 配置），前端据此恢复界面状态
 static void RenderSettings() {
     Render("{\"cmd\":\"settings\",\"theme\":\"" + JsonEscape(g.theme) +
-        "\",\"hwCount\":" + std::to_string(g.hwCount) +
+        "\",\"dynBg\":" + std::string(g.dynBg ? "true" : "false") +
+        ",\"liquidGlass\":" + std::string(g.liquidGlass ? "true" : "false") +
+        ",\"glassStrength\":" + std::to_string(g.glassStrength) +
+        ",\"hwCount\":" + std::to_string(g.hwCount) +
         ",\"hwTypes\":\"" + JsonEscape(g.hwTypes) + "\"" +
         ",\"hwMax\":" + std::to_string(g.hwMax) +
         ",\"hwExact\":" + std::string(g.hwExact ? "true" : "false") +
@@ -2693,6 +2730,164 @@ static void FsTogglePause() {
     RenderFollowSnake();
 }
 
+// ---------- 口算打地鼠：增加积分区第二款，一题一次机会，无论对错直接下一题 ----------
+// 出题/候选/判分/计时/存档全在 C++；前端仅按 mole 指令渲染 3×3 地洞。
+// 存档 game_saves/gamewhack.dat 与 data.dat / 其余游戏存档同格式。
+enum MoleKey : uint8_t { MOLE_BEST_STREAK = 1, MOLE_BEST_HITS = 2, MOLE_TOTAL_HITS = 3 };
+static const int MOLE_TIMER = 9; // 100ms：驱动每题倒计时（避开既有定时器 ID）
+
+static void LoadMoleSave() {
+    std::vector<std::pair<uint8_t, int64_t>> ints;
+    std::vector<std::pair<uint8_t, std::string>> strs;
+    if (!ReadGameSave("gamewhack.dat", ints, strs)) return;
+    for (const auto& kv : ints) {
+        if (kv.first == MOLE_BEST_STREAK && kv.second >= 0) g.moleBestStreak = kv.second;
+        else if (kv.first == MOLE_BEST_HITS && kv.second >= 0) g.moleBestHits = kv.second;
+        else if (kv.first == MOLE_TOTAL_HITS && kv.second >= 0) g.moleTotalHits = kv.second;
+    }
+}
+static void SaveMoleSave() {
+    WriteGameSave("gamewhack.dat",
+        { { (uint8_t)MOLE_BEST_STREAK, g.moleBestStreak },
+          { (uint8_t)MOLE_BEST_HITS, g.moleBestHits },
+          { (uint8_t)MOLE_TOTAL_HITS, g.moleTotalHits } }, {});
+}
+static std::string MoleAnswerText(double v) {
+    if (std::fabs(v - std::round(v)) < 1e-6) return std::to_string((int64_t)std::llround(v));
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%.4f", v);
+    std::string s(buf);
+    while (!s.empty() && s.back() == '0') s.pop_back();
+    if (!s.empty() && s.back() == '.') s.pop_back();
+    return s;
+}
+// 在 9 个地洞中随机挑 5 个冒出候选答案，恰有 1 个正确且全部互不重复
+static std::vector<std::string> MoleMakeOptions(const Question& q, int& correctCell) {
+    std::vector<int> slots(MOLE_CELLS);
+    for (int i = 0; i < MOLE_CELLS; ++i) slots[i] = i;
+    for (int i = MOLE_CELLS - 1; i > 0; --i) std::swap(slots[i], slots[SomeTime(i + 1)]);
+    correctCell = slots[0];
+    std::vector<std::string> opts(MOLE_CELLS, "");
+    opts[correctCell] = MoleAnswerText(q.da);
+    std::vector<double> vals = { q.da };
+    static const double OFFS[] = { -10,-5,-3,-2,-1,1,2,3,5,10,20,-20,4,-4,6,-6,7,-7,8,-8 };
+    const int nOff = (int)(sizeof(OFFS) / sizeof(OFFS[0]));
+    for (int k = 1; k < g.moleUpCount; ++k) {
+        double cand = 0.0;
+        bool ok = false;
+        for (int t = 0; t < 120 && !ok; ++t) {
+            cand = q.da + OFFS[SomeTime(nOff)];
+            if (cand < 0 || std::fabs(cand - q.da) < 1e-6) continue;
+            ok = true;
+            for (double v : vals) if (std::fabs(v - cand) < 1e-6) { ok = false; break; }
+        }
+        if (!ok) cand = q.da + k + 1;
+        vals.push_back(cand);
+        opts[slots[k]] = MoleAnswerText(cand);
+    }
+    return opts;
+}
+static void RenderMoleMeta() {
+    Render("{\"cmd\":\"moleMeta\",\"bestStreak\":" + std::to_string(g.moleBestStreak) +
+        ",\"bestHits\":" + std::to_string(g.moleBestHits) +
+        ",\"totalHits\":" + std::to_string(g.moleTotalHits) + "}");
+}
+static void RenderMole(const std::string& feedback = "") {
+    std::string opts = "[";
+    for (int i = 0; i < MOLE_CELLS; ++i) {
+        if (i) opts += ",";
+        opts += "\"" + JsonEscape(g.moleOptions.empty() ? "" : g.moleOptions[i]) + "\"";
+    }
+    opts += "]";
+    Render("{\"cmd\":\"mole\",\"round\":" + std::to_string(g.moleRound) +
+        ",\"question\":\"" + JsonEscape(QuestionText(g.moleQ)) + "\"" +
+        ",\"answer\":\"" + JsonEscape(g.moleOver ? MoleAnswerText(g.moleQ.da) : "") + "\"" +
+        ",\"options\":" + opts +
+        ",\"leftMs\":" + std::to_string(g.moleLeftMs) +
+        ",\"timeMs\":" + std::to_string(MOLE_TIME_MS) +
+        ",\"streak\":" + std::to_string(g.moleStreak) +
+        ",\"hits\":" + std::to_string(g.moleHits) +
+        ",\"bestStreak\":" + std::to_string(g.moleBestStreak) +
+        ",\"bestHits\":" + std::to_string(g.moleBestHits) +
+        ",\"totalHits\":" + std::to_string(g.moleTotalHits) +
+        ",\"reward\":" + std::to_string(g.moleLastReward) +
+        ",\"hitCell\":" + std::to_string(g.moleHitCell) +
+        ",\"state\":\"" + std::string(g.moleOver ? "over" : (g.moleActive ? "playing" : "idle")) + "\"" +
+        ",\"reason\":\"" + JsonEscape(g.moleOverReason) + "\"" +
+        ",\"feedback\":\"" + JsonEscape(feedback) + "\"}");
+}
+static void MoleNextRound(const std::string& feedback) {
+    g.moleQ = MakeQuestion(Lv(g.challengeCorrect));
+    g.moleOptions = MoleMakeOptions(g.moleQ, g.moleCorrectCell);
+    g.moleLeftMs = MOLE_TIME_MS;
+    g.moleHitCell = -1;
+    g.moleRound++;
+    RenderMole(feedback);
+}
+static void MoleStop() {
+    if (g_hwnd) KillTimer(g_hwnd, MOLE_TIMER);
+    g.moleActive = false;
+}
+static void MoleStart() {
+    MoleStop();
+    g.moleOver = false; g.moleOverReason.clear();
+    g.moleStreak = 0; g.moleHits = 0; g.moleLastReward = 0;
+    g.moleActive = true;
+    MoleNextRound("看准算式，打中正确答案！每题仅一次机会，答错或超时直接进入下一题");
+    if (g_hwnd) SetTimer(g_hwnd, MOLE_TIMER, MOLE_TICK_MS, nullptr);
+    Log("口算打地鼠：开始新一局，题目等级 " + Lv(g.challengeCorrect));
+}
+static void MoleEnd(const std::string& reason, int clickedCell) {
+    MoleStop();
+    g.moleOver = true;
+    g.moleOverReason = reason;
+    g.moleHitCell = clickedCell;
+    if ((int64_t)g.moleStreak > g.moleBestStreak) g.moleBestStreak = g.moleStreak;
+    if ((int64_t)g.moleHits > g.moleBestHits) g.moleBestHits = g.moleHits;
+    SaveMoleSave();
+    Log("口算打地鼠：本局结束（" + reason + "），打中 " + std::to_string(g.moleHits) +
+        " 题，最高连胜 " + std::to_string(g.moleStreak));
+    RenderMole(reason);
+    RenderMoleMeta();
+}
+static void MoleHit(int cell) {
+    if (!g.moleActive || g.moleOver) return;
+    if (cell < 0 || cell >= MOLE_CELLS || g.moleOptions.empty() || g.moleOptions[cell].empty()) return;
+    if (cell == g.moleCorrectCell) {
+        g.moleStreak++;
+        g.moleHits++;
+        g.moleTotalHits++;
+        int reward = 10 + std::min(10, (g.moleStreak - 1) * 2); // 连击加成，每题基础 +10
+        g.moleLastReward = reward;
+        if ((int64_t)g.moleStreak > g.moleBestStreak) g.moleBestStreak = g.moleStreak;
+        if ((int64_t)g.moleHits > g.moleBestHits) g.moleBestHits = g.moleHits;
+        g.score += reward;
+        RenderScore(); // 积分立即落盘 data.dat
+        SaveMoleSave();
+        RenderMoleMeta();
+        MoleNextRound("✓ 打中！+" + std::to_string(reward) + " 分 · 连胜 " + std::to_string(g.moleStreak));
+    } else {
+        g.moleStreak = 0;
+        g.moleLastReward = 0;
+        SaveMoleSave();
+        RenderMoleMeta();
+        MoleNextRound("✗ 打错了，正确答案是 " + MoleAnswerText(g.moleQ.da) + " · 连胜归零，下一题");
+    }
+}
+static void MoleTick() {
+    if (!g.moleActive || g.moleOver || g.currentPage != "game-whack") { MoleStop(); return; }
+    g.moleLeftMs -= MOLE_TICK_MS;
+    if (g.moleLeftMs <= 0) {
+        g.moleStreak = 0;
+        g.moleLastReward = 0;
+        SaveMoleSave();
+        RenderMoleMeta();
+        MoleNextRound("⏱ 超时，正确答案是 " + MoleAnswerText(g.moleQ.da) + " · 连胜归零，下一题");
+        return;
+    }
+    RenderMole();
+}
+
 // 处理前端动作
 static void HandleMessage(const std::string& json) {
     std::string type = ExtractStr(json, "type");
@@ -2705,6 +2900,7 @@ static void HandleMessage(const std::string& json) {
         PushSystemTheme();
         RenderScore();
         RenderGame24Meta(); // 同步游戏入口卡片的最高连胜
+        RenderMoleMeta();   // 同步口算打地鼠入口卡片纪录
         RenderSnakeMeta();  // 同步经典贪吃蛇入口卡片纪录与可用状态
         RenderFsMeta();     // 同步跟随贪吃蛇入口卡片纪录与可用状态
     } else if (type == "action") {
@@ -2713,6 +2909,7 @@ static void HandleMessage(const std::string& json) {
             g.currentPage = page;
             if (g_hwnd) KillTimer(g_hwnd, 5); // 离开测试页时停止做题页计时
             if (page != "game-24") g.g24Active = false; // 离开 24点 页面即结束本局
+            if (page != "game-whack") MoleStop();        // 离开口算打地鼠页面立即停表
             if (page != "game-snake") {
                 // 离开页面先保存未死亡残局到 game_saves/gamesnake.dat，再停表
                 if (g.snakeActive && !g.snakeOver && g.score > 0) SnakeSaveResume();
@@ -2753,6 +2950,8 @@ static void HandleMessage(const std::string& json) {
                 g.g24Streak = 0;
                 Game24NewRound("", false);
                 Log("24点：进入新页面，开始新一局");
+            } else if (page == "game-whack") {
+                MoleStart();
             } else if (page == "game-snake") {
                 // 有未死亡残局且积分 > 0 时自动恢复；否则按积分判断是否开新局
                 if (!g.snakeResumeData.empty() && g.score > 0) SnakeRestoreResume();
@@ -2856,6 +3055,10 @@ static void HandleMessage(const std::string& json) {
             if (!g.g24Active) return;
             g.g24Streak = 0;
             Game24NewRound("已跳过，不扣分，连胜归零", false);
+        } else if (name == "moleHit") {
+            MoleHit(ExtractInt(json, "cell", -1));
+        } else if (name == "moleEnd") {
+            if (g.moleActive && !g.moleOver) MoleEnd("本局结束", -1);
         } else if (name == "snakeDir") {
             SnakeSetDir(ExtractStr(json, "dir"));
         } else if (name == "snakePause") {
@@ -2910,6 +3113,18 @@ static void HandleMessage(const std::string& json) {
             g.theme = ExtractStr(json, "theme");
             SaveData(); // 主题选择立即落盘
             Log("主题切换: " + g.theme + "（已保存）");
+        } else if (name == "dynBg") {
+            g.dynBg = ExtractInt(json, "enabled", 0) != 0;
+            SaveData(); // 动态背景开关立即落盘
+            Log("动态背景: " + std::string(g.dynBg ? "开启" : "暂停") + "（已保存）");
+        } else if (name == "liquidGlass") {
+            g.liquidGlass = ExtractInt(json, "enabled", 0) != 0;
+            SaveData(); // 液态玻璃开关立即落盘
+            Log("液态玻璃(Beta): " + std::string(g.liquidGlass ? "开启" : "关闭") + "（已保存）");
+        } else if (name == "glassStrength") {
+            g.glassStrength = (int)std::max<int64_t>(0, std::min<int64_t>(100, ExtractInt(json, "value", 65)));
+            SaveData(); // 效果强度立即落盘
+            Log("液态玻璃强度: " + std::to_string(g.glassStrength) + "%（已保存）");
         } else if (name == "open") {
             std::string target = ExtractStr(json, "target");
             if (target == "help") Log("收到旧版 open help 请求，忽略（帮助已在软件内渲染）");
@@ -3082,6 +3297,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         FsTick();
         return 0;
     }
+    if (m == WM_TIMER && w == MOLE_TIMER) {
+        MoleTick();
+        return 0;
+    }
 #ifdef WV2_E2E_TEST
     if (m == WM_TIMER && w == 2) {
         E2ENext();
@@ -3107,13 +3326,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     InitLog();
     LoadData();
     LoadGame24Save();
+    LoadMoleSave();
     LoadSnakeSave();
     SnakeValidateResumeOnLoad(); // 校验并清理失效残局（积分 ≤ 0 或数据被篡改）
     LoadFsSave();
     FsValidateResumeOnLoad();
     Log("已读取用户数据: 积分 " + std::to_string(g.score) + "，大闯关正确题数 " +
         std::to_string(g.challengeCorrect) + "，等级 " + Lv(g.challengeCorrect) +
-        "，主题 " + g.theme);
+        "，主题 " + g.theme + "，动态背景 " + (g.dynBg ? "开" : "关") +
+        "，液态玻璃 " + (g.liquidGlass ? "开" : "关") + "(" + std::to_string(g.glassStrength) + "%)");
     CoInitialize(nullptr);
     srand((unsigned)time(nullptr));
 

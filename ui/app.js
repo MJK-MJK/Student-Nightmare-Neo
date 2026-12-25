@@ -120,6 +120,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         } else if (prev === 'thanks') {
             stopThanks();
         }
+        if (typeof Glass !== 'undefined' && Glass.refresh) Glass.refresh();
     }
 
     // ---------- 轻量 Markdown 渲染（纯界面，无外部依赖） ----------
@@ -207,8 +208,11 @@ if(__exports != exports)module.exports = exports;return module.exports}));
                 go(m.page);
                 break;
             case 'settings':
-                // 从 data.dat 恢复用户设置：主题 + 作业偏好
+                // 从 data.dat 恢复用户设置：主题 + 动态背景 + 液态玻璃 + 作业偏好
                 if (m.theme) applyTheme(m.theme);
+                if (typeof m.dynBg === 'boolean') DynBg.setEnabled(m.dynBg);
+                if (typeof m.liquidGlass === 'boolean') Glass.setEnabled(m.liquidGlass);
+                if (typeof m.glassStrength === 'number') Glass.setStrength(m.glassStrength);
                 if (typeof m.hwCount === 'number') { $('hw-count').value = m.hwCount; }
                 if (typeof m.hwTypes === 'string' && m.hwTypes) {
                     document.querySelectorAll('.hw-types input').forEach(function (c) {
@@ -313,6 +317,12 @@ if(__exports != exports)module.exports = exports;return module.exports}));
             case 'game24Meta':
                 if ($('g24-entry-meta')) $('g24-entry-meta').textContent = '最高连胜 ' + m.bestStreak;
                 break;
+            case 'moleMeta':
+                syncMoleEntry(m.bestStreak, m.bestHits, m.totalHits);
+                break;
+            case 'mole':
+                renderMole(m);
+                break;
             case 'snakeMeta':
                 syncSnakeEntry(m.canStart !== false, m.bestScore, m.bestLen, m.hasResume === true);
                 break;
@@ -384,6 +394,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         document.querySelectorAll('.theme-swatch').forEach(function (el) {
             el.classList.toggle('selected', el.getAttribute('data-theme') === theme);
         });
+        if (typeof DynBg !== 'undefined') DynBg.refreshColors();
     }
     $('btn-theme').addEventListener('click', function () {
         // 主页按钮只在 auto/light/dark 间循环；green/blue 仅在设置页可选
@@ -402,6 +413,270 @@ if(__exports != exports)module.exports = exports;return module.exports}));
             applyTheme(t);
             action('theme', { theme: t });
         });
+    });
+
+    // ---------- 动态背景（所有主题通用：读取主题色，光斑随机柔和流动，关闭即暂停当前帧）----------
+    var DynBg = (function () {
+        var canvas = $('dyn-bg');
+        var ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+        var enabled = false, raf = 0, lastT = 0, w = 0, h = 0, clock = 0;
+        var blobs = [];
+        var def = { a: [110,168,254], a2: [167,139,250], bg: [15,20,32] };
+        var target = { a: def.a.slice(), a2: def.a2.slice(), bg: def.bg.slice() };
+        var cur = { a: def.a.slice(), a2: def.a2.slice(), bg: def.bg.slice() };
+
+        function parseColor(str, fallback) {
+            str = (str || '').trim();
+            var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(str);
+            if (m) {
+                var hex = m[1];
+                if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+                return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+            }
+            m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(str);
+            if (m) return [+m[1], +m[2], +m[3]];
+            return fallback;
+        }
+        // 在主题色基础上派生邻近色相，让多个光斑彼此有层次，同时始终贴合当前主题
+        function hueShift(rgb, deg) {
+            var r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+            var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+            var hh = 0, s = 0, l = (max + min) / 2;
+            if (d > 0) {
+                s = d / (1 - Math.abs(2 * l - 1));
+                if (max === r) hh = ((g - b) / d) % 6;
+                else if (max === g) hh = (b - r) / d + 2;
+                else hh = (r - g) / d + 4;
+                hh *= 60;
+                if (hh < 0) hh += 360;
+            }
+            hh = (hh + deg + 360) % 360;
+            var c = (1 - Math.abs(2 * l - 1)) * s;
+            var x = c * (1 - Math.abs((hh / 60) % 2 - 1));
+            var m = l - c / 2, rr = 0, gg = 0, bb = 0;
+            if (hh < 60) { rr = c; gg = x; }
+            else if (hh < 120) { rr = x; gg = c; }
+            else if (hh < 180) { gg = c; bb = x; }
+            else if (hh < 240) { gg = x; bb = c; }
+            else if (hh < 300) { rr = x; bb = c; }
+            else { rr = c; bb = x; }
+            return [(rr + m) * 255, (gg + m) * 255, (bb + m) * 255];
+        }
+        function palette() {
+            return [cur.a, cur.a2, hueShift(cur.a, 34), hueShift(cur.a2, -30), hueShift(cur.a, -26)];
+        }
+        function refreshColors() {
+            var cs = getComputedStyle(document.documentElement);
+            var css = function (k) { return cs.getPropertyValue(k); };
+            target.a = parseColor(css('--accent'), target.a);
+            target.a2 = parseColor(css('--accent2'), target.a2);
+            target.bg = parseColor(css('--bg'), target.bg);
+            if (!enabled) {
+                cur.a = target.a.slice(); cur.a2 = target.a2.slice(); cur.bg = target.bg.slice();
+            }
+        }
+        function lerpColor(a, b, t) {
+            return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        }
+        function makeBlobs() {
+            blobs = [];
+            var n = 8;
+            for (var i = 0; i < n; i++) {
+                var base = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+                var ring = 0.20 + (i % 3) * 0.17; // 内中外分层铺开，避免光斑全挤在边缘
+                blobs.push({
+                    x: w * (0.5 + ring * Math.cos(base) + (Math.random() - 0.5) * 0.1),
+                    y: h * (0.5 + ring * Math.sin(base) + (Math.random() - 0.5) * 0.1),
+                    ang: Math.random() * Math.PI * 2,
+                    turn: (Math.random() - 0.5) * 0.6,
+                    speed: 52 + Math.random() * 68,                       // 肉眼可辨的流动速度
+                    radius: Math.min(w, h) * (0.15 + Math.random() * 0.21), // 大小分层，小光斑位移更明显
+                    breathe: 0.45 + Math.random() * 0.45,                 // 呼吸角频率（周期约 8~14 秒）
+                    phase: Math.random() * Math.PI * 2,
+                    alpha: 0.30 + Math.random() * 0.16,
+                    ci: i % 5
+                });
+            }
+        }
+        function resize() {
+            if (!canvas || !ctx) return;
+            var nw = window.innerWidth || document.documentElement.clientWidth || 800;
+            var nh = window.innerHeight || document.documentElement.clientHeight || 600;
+            var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+            if (w && h && blobs.length) {
+                var sx = nw / w, sy = nh / h;
+                blobs.forEach(function (b) { b.x *= sx; b.y *= sy; });
+            }
+            w = nw; h = nh;
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            if (!blobs.length) makeBlobs();
+            if (enabled) draw();
+        }
+        function step(dt, t) {
+            var k = Math.min(1, dt * 2.2);
+            cur.a = lerpColor(cur.a, target.a, k);
+            cur.a2 = lerpColor(cur.a2, target.a2, k);
+            cur.bg = lerpColor(cur.bg, target.bg, k);
+            blobs.forEach(function (b) {
+                // 角速度带惯性地缓慢漂移：随机但不抖动，轨迹连贯自然
+                b.turn += ((Math.random() - 0.5) * 1.5 - b.turn) * Math.min(1, dt * 1.2);
+                b.ang += b.turn * dt;
+                var spd = b.speed * (0.82 + 0.18 * Math.sin(t * b.breathe + b.phase));
+                b.x += Math.cos(b.ang) * spd * dt;
+                b.y += Math.sin(b.ang) * spd * dt;
+                var margin = b.radius * 0.5;
+                if (b.x < -margin) { b.x = -margin; b.ang = Math.PI - b.ang; b.turn = -b.turn; }
+                else if (b.x > w + margin) { b.x = w + margin; b.ang = Math.PI - b.ang; b.turn = -b.turn; }
+                if (b.y < -margin) { b.y = -margin; b.ang = -b.ang; b.turn = -b.turn; }
+                else if (b.y > h + margin) { b.y = h + margin; b.ang = -b.ang; b.turn = -b.turn; }
+            });
+        }
+        function draw() {
+            if (!ctx) return;
+            ctx.clearRect(0, 0, w, h);
+            var pal = palette();
+            var lum = (cur.bg[0] * 0.299 + cur.bg[1] * 0.587 + cur.bg[2] * 0.114) / 255;
+            var alphaScale = lum > 0.6 ? 0.62 : 1; // 浅色主题适度降低，保持清爽但依然可见
+            var t = clock;
+            blobs.forEach(function (b) {
+                var wave = Math.sin(t * b.breathe + b.phase);
+                var r = b.radius * (1 + 0.24 * wave);
+                var c = pal[b.ci];
+                var a = Math.min(0.62, b.alpha * alphaScale * (0.8 + 0.2 * wave));
+                var rgb = Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]);
+                var g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r);
+                g.addColorStop(0, 'rgba(' + rgb + ',' + a.toFixed(3) + ')');
+                g.addColorStop(0.45, 'rgba(' + rgb + ',' + (a * 0.52).toFixed(3) + ')');
+                g.addColorStop(1, 'rgba(' + rgb + ',0)');
+                ctx.fillStyle = g;
+                ctx.fillRect(b.x - r, b.y - r, r * 2, r * 2);
+            });
+        }
+        function loop(ts) {
+            if (!enabled) return;
+            var dt = lastT ? Math.min(0.05, (ts - lastT) / 1000) : 0.016;
+            lastT = ts;
+            clock += dt;
+            step(dt, clock);
+            draw();
+            raf = requestAnimationFrame(loop);
+        }
+        function syncUi() {
+            var btn = $('dyn-bg-btn');
+            if (btn) {
+                btn.classList.toggle('on', enabled);
+                btn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+            }
+            if ($('dyn-bg-toggle')) $('dyn-bg-toggle').classList.toggle('on', enabled);
+        }
+        function setEnabled(on) {
+            enabled = !!on;
+            syncUi();
+            if (!canvas || !ctx) return;
+            if (enabled) {
+                refreshColors();
+                resize();
+                canvas.classList.add('on');
+                if (!raf) { lastT = 0; raf = requestAnimationFrame(loop); }
+            } else {
+                if (raf) { cancelAnimationFrame(raf); raf = 0; }
+                lastT = 0;
+                // 保留最后一帧画面，只停止运动，实现无跳变的暂停/续播
+            }
+        }
+        window.addEventListener('resize', function () { if (enabled) resize(); });
+        return {
+            setEnabled: setEnabled,
+            refreshColors: refreshColors,
+            isEnabled: function () { return enabled; }
+        };
+    })();
+    $('dyn-bg-btn').addEventListener('click', function () {
+        var next = !DynBg.isEnabled();
+        DynBg.setEnabled(next);
+        action('dynBg', { enabled: next ? 1 : 0 });
+        showToast('动态背景：' + (next ? '开启' : '暂停'));
+    });
+
+    // ---------- BetaUI：液态玻璃（所有卡片折射 + 镜面高光，强度可调）----------
+    var Glass = (function () {
+        var enabled = false, strength = 65;
+        var SEL = '.card,.quiz-box,.panel,.chat-panel,.ai-config,.setting-item,.game-zone,' +
+            '.game-entry,.g24-table,.snake-board,.mole-question-box,.mole-board,' +
+            '.snake-overlay-card,.theme-swatch,.score-chip,.hw-preset,.ai-model-editor,' +
+            '.ai-discovered,.ai-model-row,.ai-discovered-row,.api-detail,.toast,.chat-think';
+        var px = 0, py = 0, hasPointer = false, raf = 0;
+        // 所有卡片共享同一个虚拟光源：把视口光源坐标换算到每张卡片的局部坐标。
+        // 光泽只在卡片内可见（背景与卡片间隙不亮），但移动时跨卡片完全连续。
+        function paint() {
+            raf = 0;
+            if (!enabled || !hasPointer) return;
+            var nodes = document.querySelectorAll(SEL);
+            var rects = [], i;
+            for (i = 0; i < nodes.length; i++) rects.push(nodes[i].getBoundingClientRect());
+            for (i = 0; i < nodes.length; i++) {
+                var r = rects[i];
+                if (!r.width || !r.height) continue;
+                nodes[i].style.setProperty('--mx', (px - r.left).toFixed(1) + 'px');
+                nodes[i].style.setProperty('--my', (py - r.top).toFixed(1) + 'px');
+            }
+        }
+        function schedule(x, y) {
+            px = x; py = y; hasPointer = true;
+            if (!raf) raf = requestAnimationFrame(paint);
+        }
+        document.addEventListener('pointermove', function (e) {
+            if (!enabled) return;
+            schedule(e.clientX, e.clientY);
+        }, { passive: true });
+        function syncUi() {
+            var btn = $('glass-btn');
+            if (btn) {
+                btn.classList.toggle('on', enabled);
+                btn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+            }
+            if ($('glass-toggle')) $('glass-toggle').classList.toggle('on', enabled);
+            var row = $('glass-strength-row');
+            if (row) row.classList.toggle('off', !enabled);
+            var slider = $('glass-strength');
+            if (slider) slider.value = strength;
+            var out = $('glass-strength-val');
+            if (out) out.textContent = strength + '%';
+            document.body.style.setProperty('--glass-s', (strength / 100).toFixed(2));
+        }
+        function setEnabled(on) {
+            enabled = !!on;
+            document.body.classList.toggle('glass-on', enabled);
+            if (enabled && hasPointer) paint();
+            syncUi();
+        }
+        function setStrength(v) {
+            var n = Math.round(Number(v));
+            if (!isFinite(n)) n = 65;
+            strength = Math.max(0, Math.min(100, n));
+            syncUi();
+        }
+        syncUi();
+        return {
+            setEnabled: setEnabled,
+            setStrength: setStrength,
+            refresh: paint,
+            isEnabled: function () { return enabled; },
+            getStrength: function () { return strength; }
+        };
+    })();
+    $('glass-btn').addEventListener('click', function () {
+        var next = !Glass.isEnabled();
+        Glass.setEnabled(next);
+        action('liquidGlass', { enabled: next ? 1 : 0 });
+        showToast('液态玻璃（Beta）：' + (next ? '开启' : '关闭'));
+    });
+    $('glass-strength').addEventListener('input', function () {
+        var v = Number(this.value);
+        Glass.setStrength(v);
+        action('glassStrength', { value: v });
     });
 
     // ---------- 主界面导航：只转发，不决策 ----------
@@ -1773,6 +2048,76 @@ if(__exports != exports)module.exports = exports;return module.exports}));
     if ($('g24-hint-btn')) $('g24-hint-btn').addEventListener('click', function () { action('game24Hint'); });
     if ($('g24-skip')) $('g24-skip').addEventListener('click', function () { action('game24Skip'); });
 
+    // ---------- 口算打地鼠（游戏区内独立页面）：出题、判分、计时全在 C++ ----------
+    function syncMoleEntry(bestStreak, bestHits, totalHits) {
+        if (bestStreak !== undefined) syncMoleEntry._bestStreak = bestStreak;
+        if (bestHits !== undefined) syncMoleEntry._bestHits = bestHits;
+        if (totalHits !== undefined) syncMoleEntry._total = totalHits;
+        if ($('mole-entry-meta')) $('mole-entry-meta').textContent = '最高连胜 ' + (syncMoleEntry._bestStreak || 0);
+        if ($('mole-total')) $('mole-total').textContent = syncMoleEntry._total || 0;
+    }
+    function renderMole(m) {
+        if ($('mole-question')) $('mole-question').textContent = m.question || '— = ?';
+        var opts = m.options || [];
+        var newRound = renderMole._round !== m.round;
+        renderMole._round = m.round;
+        document.querySelectorAll('#mole-board [data-molecell]').forEach(function (hole) {
+            var i = Number(hole.getAttribute('data-molecell'));
+            var txt = opts[i] || '';
+            var c = hole.querySelector('.mole-candidate');
+            if (c && (newRound || c.textContent !== txt)) c.textContent = txt;
+            hole.classList.toggle('up', !!txt);
+            hole.classList.remove('miss');
+        });
+        var left = Math.max(0, Number(m.leftMs) || 0);
+        var total = Math.max(1, Number(m.timeMs) || 5000);
+        if ($('mole-left')) $('mole-left').textContent = (left / 1000).toFixed(1) + 's';
+        var bar = $('mole-timebar');
+        if (bar) {
+            var pct = Math.max(0, Math.min(100, left / total * 100));
+            bar.style.width = pct + '%';
+            bar.classList.toggle('low', pct <= 25);
+        }
+        if ($('mole-streak')) $('mole-streak').textContent = m.streak || 0;
+        if ($('mole-best')) $('mole-best').textContent = m.bestStreak || 0;
+        if ($('mole-hits')) $('mole-hits').textContent = m.hits || 0;
+        if ($('mole-total')) $('mole-total').textContent = m.totalHits || 0;
+        syncMoleEntry(m.bestStreak, m.bestHits, m.totalHits);
+        if ($('mole-score')) $('mole-score').textContent = window.__score || 0;
+        var fb = $('mole-feedback');
+        if (fb) {
+            fb.textContent = m.feedback || '';
+            var bad = /^[✗⏱]/.test(m.feedback || '');
+            fb.className = 'mole-feedback ' + (bad ? 'no' : '');
+        }
+        var overlay = $('mole-overlay');
+        var state = m.state || 'idle';
+        renderMole._state = state;
+        if (state === 'over') {
+            overlay.classList.remove('hidden');
+            if ($('mole-overlay-icon')) $('mole-overlay-icon').textContent = '🏁';
+            if ($('mole-overlay-title')) $('mole-overlay-title').textContent = '本局成绩';
+            if ($('mole-overlay-desc')) $('mole-overlay-desc').textContent =
+                '本局打中 ' + (m.hits || 0) + ' 题 · 最高连胜 ' + (m.streak || 0) +
+                ' · 历史最佳 ' + (m.bestHits || 0) + ' 题';
+            if ($('mole-overlay-btn')) $('mole-overlay-btn').textContent = '再来一局';
+        } else if (overlay) overlay.classList.add('hidden');
+    }
+    if ($('mole-entry')) $('mole-entry').addEventListener('click', function () {
+        action('page', { page: 'game-whack' });
+    });
+    if ($('mole-board')) $('mole-board').addEventListener('click', function (e) {
+        if (renderMole._state !== 'playing') return;
+        var hole = e.target.closest ? e.target.closest('[data-molecell]') : null;
+        if (hole) action('moleHit', { cell: Number(hole.getAttribute('data-molecell')) });
+    });
+    if ($('mole-overlay-btn')) $('mole-overlay-btn').addEventListener('click', function () {
+        action('page', { page: 'game-whack' });
+    });
+    if ($('mole-finish-btn')) $('mole-finish-btn').addEventListener('click', function () {
+        action('moleEnd');
+    });
+
     // ---------- 贪吃蛇（消耗积分区独立页面）：逻辑、计时扣费全在 C++ ----------
     function syncSnakeEntry(canStart, bestScore, bestLen, hasResume) {
         if (bestScore !== undefined) syncSnakeEntry._bestScore = bestScore;
@@ -2076,7 +2421,7 @@ if(__exports != exports)module.exports = exports;return module.exports}));
         var p = window.__currentPage;
         var target = 'home';
         if (p === 'about' || p === 'personalize' || p === 'update' || p === 'help' || p === 'thanks') target = 'settings';
-        else if (p === 'game-24' || p === 'game-snake' || p === 'game-snake-follow') target = 'game';
+        else if (p === 'game-24' || p === 'game-whack' || p === 'game-snake' || p === 'game-snake-follow') target = 'game';
         action('page', { page: target });
     });
 
