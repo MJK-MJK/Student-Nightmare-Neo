@@ -375,3 +375,18 @@ logs/
 score.dat
 score.txt
 data.dat
+
+# ---- Electron 直启运行时（由 electron/node_modules/electron/dist 部署，不入库）----
+/locales/
+/resources/app/
+/resources/default_app.asar
+/chrome_100_percent.pak
+/chrome_200_percent.pak
+/resources.pak
+/icudtl.dat
+/snapshot_blob.bin
+/v8_context_snapshot.bin
+/vk_swiftshader_icd.json
+/LICENSE
+/LICENSES.chromium.html
+/version

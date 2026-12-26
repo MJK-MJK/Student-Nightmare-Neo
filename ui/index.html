@@ -5,28 +5,98 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Student-Nightmare-Neo · 学生练习</title>
     <link rel="stylesheet" href="style.css">
+    <script>
+        // 运行环境标记：Electron 下显示自绘标题栏；Windows 11 用系统亚克力透出桌面，
+        // 其余系统（Windows 10）用主题纯色背景；两者都不画外框
+        if (window.snn) {
+            document.documentElement.classList.add("electron");
+            if (window.snn.acrylic) document.documentElement.classList.add("acrylic");
+            else if (window.snn.solid) document.documentElement.classList.add("solid");
+        }
+    </script>
 </head>
 <body>
-<canvas id="dyn-bg" aria-hidden="true"></canvas>
+
+<!-- 内联线条图标库（基于 Feather / Lucide，ISC 许可；零外部素材，离线可用） -->
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-8h6v8"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><circle cx="12" cy="12" r="5.25"/><circle cx="12" cy="12" r="1.25"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="M12 14l3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2.5c.7 5.3 2.7 7.6 8.5 9.5-5.8 1.9-7.8 4.2-8.5 9.5-.7-5.3-2.7-7.6-8.5-9.5 5.8-1.9 7.8-4.2 8.5-9.5z"/></symbol>
+    <symbol id="i-pad" viewBox="0 0 24 24"><path d="M6.5 6h11a4 4 0 0 1 4 4v6a3 3 0 0 1-5.2 2l-1.3-1.5H9L7.7 18A3 3 0 0 1 2.5 16v-6a4 4 0 0 1 4-4z"/><path d="M8 10v4M6 12h4"/><path d="M16 11.5h.01M18 13.5h.01"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M12 11v5"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 2.75c-5.11 0-9.25 4.14-9.25 9.25s4.14 9.25 9.25 9.25c.86 0 1.53-.7 1.53-1.56 0-.41-.15-.78-.4-1.05-.25-.28-.4-.61-.4-1.05 0-.86.7-1.56 1.56-1.56h1.84c2.83 0 5.12-2.29 5.12-5.12C21.25 6.39 17.11 2.75 12 2.75z"/><path d="M6.5 12h.01M9.5 7.5h.01M14.5 7.5h.01M17.5 12h.01"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/><path d="M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M9.1 9a3 3 0 0 1 5.82 1c0 2-3 2.5-3 4.5"/><path d="M12 17.5h.01"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M2.75 12h18.5"/><path d="M12 2.75a14 14 0 0 1 0 18.5 14 14 0 0 1 0-18.5z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2.5H6a1 1 0 0 0-1 1v17a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7.5z"/><path d="M14 2.5v5h5"/><path d="M8.5 13h7M8.5 17h5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></symbol>
+    <symbol id="i-hammer" viewBox="0 0 24 24"><path d="M12.5 8.5 20 16a2.1 2.1 0 0 1-3 3l-7.5-7.5"/><path d="m15 6.5 4.5 4.5"/><path d="m3.7 10.3 5.1-5.1a1 1 0 0 1 1.4 0l2.6 2.6a1 1 0 0 1 0 1.4l-5.1 5.1a1 1 0 0 1-1.4 0l-2.6-2.6a1 1 0 0 1 0-1.4z"/></symbol>
+    <symbol id="i-snake" viewBox="0 0 24 24"><path d="M4 18.5h12a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h9"/><circle cx="20.25" cy="4.5" r="1.25"/></symbol>
+    <symbol id="i-mouse" viewBox="0 0 24 24"><rect x="6" y="2.75" width="12" height="18.5" rx="6"/><path d="M12 6.5v4"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3.5 6h17"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8.5 6V4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v2"/><path d="M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M2.5 4v6h6"/><path d="M4 15a8.5 8.5 0 1 0 2.2-8.8L2.5 10"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 22h4"/><path d="M15.1 14a4.5 4.5 0 0 0 1.4-2.5A6 6 0 1 0 6 11.5c0 1 .2 2.1 1.5 3.5l.4 1"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 4.5 15 12 5 19.5z"/><path d="M19 5v14"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3.5s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4.5v15M17 4.5v15"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M21.5 3v6h-6"/><path d="M2.5 15v6h6"/><path d="M4 18a8.5 8.5 0 0 1 14.5-9l3 6"/><path d="M20 6a8.5 8.5 0 0 1-14.5 9l-3-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M20 21v-1.5a4.5 4.5 0 0 0-4.5-4.5h-7A4.5 4.5 0 0 0 4 19.5V21"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="12.5" rx="2.5"/><path d="M12 4.5V8"/><circle cx="12" cy="3.5" r="1"/><path d="M8.5 13.5v2M15.5 13.5v2"/></symbol>
+    <symbol id="i-think" viewBox="0 0 24 24"><path d="M18 18.5H9a6.5 6.5 0 1 1 6.2-8.5h.8a4.5 4.5 0 0 1 1 8.5z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 20.5 18h-17z"/><path d="M12 10v4M12 16.5h.01"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+    <symbol id="i-win-min" viewBox="0 0 12 12"><path d="M2 6h8"/></symbol>
+    <symbol id="i-win-max" viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-win-restore" viewBox="0 0 12 12"><path d="M4 4h6v6H4z"/><path d="M2 8V2h6"/></symbol>
+    <symbol id="i-win-close" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></symbol>
+</svg>
+
+<!-- 自绘标题栏：仅 Electron 下显示（WebView2 版使用系统标题栏） -->
+<header class="titlebar">
+    <div class="tb-brand"><img class="tb-icon" data-app-icon src="../resources/app.ico" alt=""><span class="tb-title">Student-Nightmare-Neo</span></div>
+    <div class="tb-actions">
+        <button type="button" class="tb-btn" id="win-min" title="最小化" aria-label="最小化"><svg class="ico"><use href="#i-win-min"/></svg></button>
+        <button type="button" class="tb-btn" id="win-max" title="最大化" aria-label="最大化"><svg class="ico" id="win-max-ico"><use href="#i-win-max"/></svg></button>
+        <button type="button" class="tb-btn tb-close" id="win-close" title="关闭" aria-label="关闭"><svg class="ico"><use href="#i-win-close"/></svg></button>
+    </div>
+</header>
+
 <div class="app" id="app">
     <!-- 启动页 -->
     <section class="page active" id="page-home">
         <header class="topbar">
             <div class="brand">
-                <span class="brand-mark"><span>SN<i>n</i></span></span>
+                <span class="brand-mark"><img class="brand-img" data-app-icon src="../resources/app.ico" alt="Student-Nightmare-Neo"></span>
                 <div>
                     <h1>Student-Nightmare-Neo</h1>
                     <p>数学口算练习 · 学生版</p>
                 </div>
             </div>
             <div class="topbar-actions">
-                <button class="icon-btn" id="btn-theme" title="切换主题">◐</button>
-                <button class="icon-btn" id="btn-settings" title="设置">⚙</button>
+                <button type="button" class="icon-btn" id="btn-theme" title="切换主题" aria-label="切换主题">
+                    <svg class="ico ico-sun"><use href="#i-sun"/></svg><svg class="ico ico-moon"><use href="#i-moon"/></svg>
+                </button>
+                <button type="button" class="icon-btn" id="btn-settings" title="设置" aria-label="设置"><svg class="ico"><use href="#i-settings"/></svg></button>
             </div>
         </header>
 
         <div class="hero">
-            <div class="hero-badge">✦ 离线学习 · 快乐练习</div>
+            <div class="hero-badge"><svg class="ico"><use href="#i-spark"/></svg>离线学习 · 快乐练习</div>
             <h2>今天也要元气满满地练习！</h2>
             <p>选择一个模式开始吧，答题可获得积分并解锁更高等级。</p>
             <div class="score-chip">
@@ -44,28 +114,28 @@
         </div>
 
         <div class="grid" id="home-grid">
-            <button class="card" data-go="challenge">
-                <span class="card-icon">🏆</span>
+            <button type="button" class="card" data-go="challenge">
+                <span class="card-icon"><svg class="ico"><use href="#i-target"/></svg></span>
                 <span class="card-title">大闯关</span>
                 <span class="card-desc">连续答题，冲高分</span>
             </button>
-            <button class="card" data-go="homework">
-                <span class="card-icon">📝</span>
+            <button type="button" class="card" data-go="homework">
+                <span class="card-icon"><svg class="ico"><use href="#i-pencil"/></svg></span>
                 <span class="card-title">做作业</span>
                 <span class="card-desc">生成 100 道练习题</span>
             </button>
-            <button class="card" data-go="test">
-                <span class="card-icon">⏱️</span>
+            <button type="button" class="card" data-go="test">
+                <span class="card-icon"><svg class="ico"><use href="#i-timer"/></svg></span>
                 <span class="card-title">测试</span>
                 <span class="card-desc">50 题限时挑战</span>
             </button>
-            <button class="card" data-go="smart">
-                <span class="card-icon">🧠</span>
+            <button type="button" class="card" data-go="smart">
+                <span class="card-icon"><svg class="ico"><use href="#i-spark"/></svg></span>
                 <span class="card-title">人工智能</span>
                 <span class="card-desc">AI 对话</span>
             </button>
-            <button class="card" data-go="game">
-                <span class="card-icon">🎮</span>
+            <button type="button" class="card" data-go="game">
+                <span class="card-icon"><svg class="ico"><use href="#i-pad"/></svg></span>
                 <span class="card-title">游戏</span>
                 <span class="card-desc">赚积分 · 兑换游玩时长</span>
             </button>
@@ -73,697 +143,674 @@
 
         <footer class="footer">
             <span>该副本不是正版，内部测试版本</span>
-            <span>Made with ❤ by Francis442024</span>
+            <span>Made with <svg class="ico ico-heart"><use href="#i-heart"/></svg> by Francis442024</span>
         </footer>
     </section>
+<!-- 大闯关 -->
+<section class="page" id="page-challenge">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-target"/></svg>大闯关</h2>
+        <div class="sub-score">积分 <b id="ch-score">0</b> · <span id="ch-level">Lv1</span></div>
+    </header>
+    <div class="center-stage">
+        <div class="quiz-box">
+            <div class="quiz-level" id="ch-levelbadge">Lv1 · 加法</div>
+            <div class="lv-progress">
+                <div class="lv-progress-head">
+                    <span class="lv-progress-title">等级进度</span>
+                    <span class="lv-progress-tip" id="ch-progress-tip">大闯关正确 0 题 · 距 Lv2 还差 50 题</span>
+                </div>
+                <div class="lv-progress-track"><div class="lv-progress-fill" id="ch-progress-fill"></div></div>
+            </div>
+            <div class="quiz-question" id="ch-question">—</div>
+            <input type="text" class="answer-input" id="ch-input" inputmode="numeric" placeholder="输入答案，按回车提交" autocomplete="off">
+            <div class="quiz-actions">
+                <button type="button" class="btn primary" id="ch-submit">提交 <kbd>Enter</kbd></button>
+                <button type="button" class="btn ghost" data-back>返回主页 <kbd>Esc</kbd></button>
+            </div>
+            <div class="quiz-feedback" id="ch-feedback"></div>
+            <div class="quiz-hint">答对 +5 分 · 答错 -8 分</div>
+        </div>
+    </div>
+</section>
 
-    <!-- 大闯关 -->
-    <section class="page" id="page-challenge">
-        <header class="subbar">
-            <button class="back-btn" data-back>‹ 返回</button>
-            <h2>🏆 大闯关</h2>
-            <div class="sub-score">积分 <b id="ch-score">0</b> · <span id="ch-level">Lv1</span></div>
-        </header>
-        <div class="center-stage">
-            <div class="quiz-box">
-                <div class="quiz-level" id="ch-levelbadge">Lv1 · 加法</div>
-                <div class="lv-progress">
-                    <div class="lv-progress-head">
-                        <span class="lv-progress-title">等级进度</span>
-                        <span class="lv-progress-tip" id="ch-progress-tip">大闯关正确 0 题 · 距 Lv2 还差 50 题</span>
+<!-- 做作业 -->
+<section class="page" id="page-homework">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-pencil"/></svg>做作业</h2>
+        <div class="sub-score">等级 <b id="hw-level">Lv1</b></div>
+    </header>
+    <div class="center-stage">
+        <div class="panel hw-panel">
+            <h3>自定义你的作业</h3>
+
+            <div class="hw-options">
+                <div class="hw-field">
+                    <label for="hw-count"><em>1</em>题目数量</label>
+                    <div class="hw-stepper">
+                        <button type="button" class="hw-step" data-step="-10" aria-label="减少 10 道">−</button>
+                        <input type="number" id="hw-count" min="1" max="500" value="100" inputmode="numeric">
+                        <button type="button" class="hw-step" data-step="10" aria-label="增加 10 道">＋</button>
                     </div>
-                    <div class="lv-progress-track"><div class="lv-progress-fill" id="ch-progress-fill"></div></div>
+                    <span class="hw-hint">1 – 500 道</span>
                 </div>
-                <div class="quiz-question" id="ch-question">—</div>
-                <input type="text" class="answer-input" id="ch-input" inputmode="numeric" placeholder="输入答案，按回车提交" autocomplete="off">
-                <div class="quiz-actions">
-                    <button class="btn primary" id="ch-submit">提交 (Enter)</button>
-                    <button class="btn ghost" data-back>返回主页 (Esc)</button>
+
+                <div class="hw-field hw-field-types">
+                    <label><em>2</em>题目类型 <span class="hw-hint">可多选</span></label>
+                    <div class="hw-types">
+                        <label class="hw-type"><input type="checkbox" value="+" checked><span>＋ 加法</span></label>
+                        <label class="hw-type"><input type="checkbox" value="-" checked><span>− 减法</span></label>
+                        <label class="hw-type"><input type="checkbox" value="*" checked><span>× 乘法</span></label>
+                        <label class="hw-type"><input type="checkbox" value="/" checked><span>÷ 除法</span></label>
+                    </div>
+                    <label class="hw-exact" for="hw-exact">
+                        <input type="checkbox" id="hw-exact">
+                        <span class="hw-exact-track"><span class="hw-exact-thumb"></span></span>
+                        <span class="hw-exact-text">除法仅出整除题<small>关闭时可出有限小数题</small></span>
+                    </label>
+                    <label class="hw-exact" for="hw-answers">
+                        <input type="checkbox" id="hw-answers" checked>
+                        <span class="hw-exact-track"><span class="hw-exact-thumb"></span></span>
+                        <span class="hw-exact-text">附带参考答案<small>关闭后只输出题目，适合先练后对</small></span>
+                    </label>
                 </div>
-                <div class="quiz-feedback" id="ch-feedback"></div>
-                <div class="quiz-hint">答对 +5 分 · 答错 -8 分</div>
+
+                <div class="hw-field hw-field-range">
+                    <label for="hw-max"><em>3</em>题目难度 <span class="hw-hint">即数字范围</span></label>
+                    <div class="hw-range-row">
+                        <input type="range" id="hw-max" min="10" max="200" step="10" value="50">
+                        <output id="hw-max-val" for="hw-max">1 – 50</output>
+                    </div>
+                    <div class="hw-presets">
+                        <button type="button" class="hw-preset" data-max="20">入门 20</button>
+                        <button type="button" class="hw-preset" data-max="50">基础 50</button>
+                        <button type="button" class="hw-preset" data-max="100">进阶 100</button>
+                        <button type="button" class="hw-preset" data-max="200">挑战 200</button>
+                    </div>
+                </div>
+            </div>
+
+            <p class="hw-desc">设置后先生成预览，确认题目无误再保存到电脑；保存时可选路径，默认文件名为「数学口算答题卡_年月日_时分秒」。</p>
+            <button type="button" class="btn primary large" id="hw-generate">生成预览</button>
+            <div class="notice" id="hw-notice"></div>
+
+            <div class="hw-preview hidden" id="hw-preview">
+                <div class="hw-pv-head">
+                    <div>
+                        <h4>数学口算题卡</h4>
+                        <p class="hw-pv-meta" id="hw-preview-meta"></p>
+                    </div>
+                    <button type="button" class="btn ghost hw-pv-close" id="hw-preview-close">收起</button>
+                </div>
+                <div class="hw-pv-sheet" id="hw-preview-sheet">
+                    <div class="hw-pv-info">姓名：____________　班级：________　日期：________　用时：________　得分：________</div>
+                    <div class="hw-pv-questions" id="hw-preview-questions"></div>
+                    <div class="hw-pv-answers hidden" id="hw-preview-answers">
+                        <h4>参考答案</h4>
+                        <div class="hw-pv-answer-list" id="hw-preview-answer-list"></div>
+                    </div>
+                </div>
+                <div class="hw-pv-actions">
+                    <button type="button" class="btn primary large" id="hw-preview-save"><svg class="ico"><use href="#i-save"/></svg>保存到电脑</button>
+                    <button type="button" class="btn ghost large" id="hw-preview-regenerate">重新生成</button>
+                </div>
             </div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- 做作业 -->
-    <section class="page" id="page-homework">
-        <header class="subbar">
-            <button class="back-btn" data-back>‹ 返回</button>
-            <h2>📝 做作业</h2>
-            <div class="sub-score">等级 <b id="hw-level">Lv1</b></div>
-        </header>
-        <div class="center-stage">
-            <div class="panel hw-panel">
-                <div class="panel-icon">📄</div>
-                <h3>自定义你的作业</h3>
+<!-- 测试 -->
+<section class="page" id="page-test">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-timer"/></svg>测试</h2>
+        <div class="sub-score">等级 <b id="test-level">Lv1</b></div>
+    </header>
+    <div class="center-stage">
+        <div class="quiz-box" id="test-box">
+            <div class="quiz-top">
+                <span class="quiz-level" id="test-remain">剩余 50 题</span>
+                <span class="quiz-level" id="test-timer">用时 0.0 秒</span>
+            </div>
+            <div class="quiz-question" id="test-question">—</div>
+            <input type="text" class="answer-input" id="test-input" inputmode="numeric" placeholder="输入答案，按回车提交" autocomplete="off">
+            <div class="quiz-actions">
+                <button type="button" class="btn primary" id="test-submit">提交 <kbd>Enter</kbd></button>
+                <button type="button" class="btn ghost" data-back>退出测试 <kbd>Esc</kbd></button>
+            </div>
+            <div class="quiz-feedback" id="test-feedback"></div>
+        </div>
+        <div class="quiz-box result-box hidden" id="test-result">
+            <div class="kicker">Result</div>
+            <h3>测试结果</h3>
+            <div class="result-row"><span>正确</span><b id="res-correct">0</b></div>
+            <div class="result-row"><span>错误</span><b id="res-wrong">0</b></div>
+            <div class="result-row"><span>用时</span><b id="res-time">0.0 秒</b></div>
+            <div class="result-row earned"><span>本次得分</span><b id="res-earned">+0</b></div>
+            <button type="button" class="btn primary" data-back>返回主页</button>
+        </div>
+    </div>
+</section>
 
-                <div class="hw-options">
-                    <div class="hw-field">
-                        <label for="hw-count">题目数量</label>
-                        <div class="hw-stepper">
-                            <button type="button" class="hw-step" data-step="-10">−</button>
-                            <input type="number" id="hw-count" min="1" max="500" value="100" inputmode="numeric">
-                            <button type="button" class="hw-step" data-step="10">＋</button>
-                        </div>
-                        <span class="hw-hint">1 – 500 道</span>
+<!-- 智能（AI 对话） -->
+<section class="page" id="page-smart">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-spark"/></svg>人工智能</h2>
+        <div class="sub-score">输入 <b>Esc</b> 返回</div>
+    </header>
+    <div class="center-stage smart-stage">
+        <!-- AI 对话面板 -->
+        <div class="smart-pane" id="smart-pane-chat">
+            <div class="chat-panel">
+                <div class="chat-toolbar">
+                    <div class="chat-title">
+                        <span class="chat-avatar"><svg class="ico"><use href="#i-bot"/></svg></span>
+                        <div><b>AI 助手</b><small id="ai-model-label">未选择模型</small></div>
                     </div>
-
-                    <div class="hw-field hw-field-types">
-                        <label>题目类型 <span class="hw-hint">可多选</span></label>
-                        <div class="hw-types">
-                            <label class="hw-type"><input type="checkbox" value="+" checked><span>＋ 加法</span></label>
-                            <label class="hw-type"><input type="checkbox" value="-" checked><span>− 减法</span></label>
-                            <label class="hw-type"><input type="checkbox" value="*" checked><span>× 乘法</span></label>
-                            <label class="hw-type"><input type="checkbox" value="/" checked><span>÷ 除法</span></label>
-                        </div>
-                        <label class="hw-exact" for="hw-exact">
-                            <input type="checkbox" id="hw-exact">
-                            <span class="hw-exact-track"><span class="hw-exact-thumb"></span></span>
-                            <span class="hw-exact-text">除法仅出整除题<small>关闭时可出有限小数题</small></span>
+                    <div class="chat-tools">
+                        <select id="ai-model-select" class="ai-select" title="切换当前模型"></select>
+                        <button type="button" class="smart-status" id="ai-status" title="点击配置 API">○ 未配置 API</button>
+                        <label class="ai-detail-toggle" title="显示 API 详细信息" for="ai-detail-btn">
+                            <span>API 详情</span>
+                            <button type="button" class="ai-detail-btn" id="ai-detail-btn" role="switch" aria-checked="false" aria-label="API 详情"></button>
                         </label>
-                        <label class="hw-exact" for="hw-answers">
-                            <input type="checkbox" id="hw-answers" checked>
-                            <span class="hw-exact-track"><span class="hw-exact-thumb"></span></span>
-                            <span class="hw-exact-text">附带参考答案<small>关闭后只输出题目，适合先练后对</small></span>
-                        </label>
-                    </div>
-
-                    <div class="hw-field hw-field-range">
-                        <label for="hw-max">题目难度 <span class="hw-hint">即数字范围</span></label>
-                        <div class="hw-range-row">
-                            <input type="range" id="hw-max" min="10" max="200" step="10" value="50">
-                            <output id="hw-max-val" for="hw-max">1 – 50</output>
-                        </div>
-                        <div class="hw-presets">
-                            <button type="button" class="hw-preset" data-max="20">入门 20</button>
-                            <button type="button" class="hw-preset" data-max="50">基础 50</button>
-                            <button type="button" class="hw-preset" data-max="100">进阶 100</button>
-                            <button type="button" class="hw-preset" data-max="200">挑战 200</button>
-                        </div>
+                        <button type="button" class="btn ghost small" id="ai-settings-btn"><svg class="ico"><use href="#i-settings"/></svg>配置 API</button>
+                        <button type="button" class="btn ghost small" id="ai-clear-btn"><svg class="ico"><use href="#i-trash"/></svg>清空</button>
                     </div>
                 </div>
-
-                <p class="hw-desc">设置后先生成预览，确认题目无误再保存到电脑；保存时可选路径，默认文件名为「数学口算答题卡_年月日_时分秒」。</p>
-                <button class="btn primary large" id="hw-generate">生成预览</button>
-                <div class="notice" id="hw-notice"></div>
-
-                <div class="hw-preview hidden" id="hw-preview">
-                    <div class="hw-pv-head">
-                        <div>
-                            <h4>数学口算题卡</h4>
-                            <p class="hw-pv-meta" id="hw-preview-meta"></p>
-                        </div>
-                        <button type="button" class="btn ghost hw-pv-close" id="hw-preview-close">收起</button>
+                <div class="chat-messages" id="ai-messages">
+                    <div class="chat-welcome" id="ai-welcome">
+                        <div class="chat-welcome-icon"><svg class="ico"><use href="#i-spark"/></svg></div>
+                        <h4>你好，我是 AI 助手</h4>
+                        <p>点击右上角 <b>配置 API</b> 填入 OpenAI API Key（或任意 OpenAI 兼容接口），即可开始多轮对话。</p>
+                        <p class="chat-welcome-tip">支持多轮对话与流式逐字输出，随时可中途停止、清空对话，或在右上角切换模型与配置。</p>
                     </div>
-                    <div class="hw-pv-sheet" id="hw-preview-sheet">
-                        <div class="hw-pv-info">姓名：____________　班级：________　日期：________　用时：________　得分：________</div>
-                        <div class="hw-pv-questions" id="hw-preview-questions"></div>
-                        <div class="hw-pv-answers hidden" id="hw-preview-answers">
-                            <h4>参考答案</h4>
-                            <div class="hw-pv-answer-list" id="hw-preview-answer-list"></div>
-                        </div>
-                    </div>
-                    <div class="hw-pv-actions">
-                        <button type="button" class="btn primary large" id="hw-preview-save">💾 保存到电脑</button>
-                        <button type="button" class="btn ghost large" id="hw-preview-regenerate">重新生成</button>
-                    </div>
+                </div>
+                <div class="chat-attach hidden" id="ai-attach"><span id="ai-attach-name"></span><button type="button" id="ai-attach-remove" title="移除图片"><svg class="ico"><use href="#i-x"/></svg></button></div>
+                <div class="api-detail hidden" id="ai-api-detail">
+                    <span class="api-detail-item">已消耗 token <b id="ai-detail-tokens">0</b></span>
+                    <span class="api-detail-sep">·</span>
+                    <span class="api-detail-item">每秒 token <b id="ai-detail-speed">—</b></span>
+                    <span class="api-detail-sep">·</span>
+                    <span class="api-detail-item">已占用上下文 <b id="ai-detail-context">0 / 65,536</b></span>
+                </div>
+                <div class="chat-composer">
+                    <input type="file" id="ai-image-file" accept="image/*" class="hidden">
+                    <button type="button" class="btn ghost small ai-img-btn" id="ai-image-btn" title="附加图片（需模型支持图片输入）" aria-label="附加图片"><svg class="ico"><use href="#i-image"/></svg></button>
+                    <textarea id="ai-input" rows="2" placeholder="输入想问 AI 的问题，Enter 发送，Shift+Enter 换行" autocomplete="off"></textarea>
+                    <button type="button" class="btn primary" id="ai-send"><svg class="ico"><use href="#i-send"/></svg>发送</button>
                 </div>
             </div>
         </div>
-    </section>
 
-    <!-- 测试 -->
-    <section class="page" id="page-test">
-        <header class="subbar">
-            <button class="back-btn" data-back>‹ 返回</button>
-            <h2>⏱️ 测试</h2>
-            <div class="sub-score">等级 <b id="test-level">Lv1</b></div>
-        </header>
-        <div class="center-stage">
-            <div class="quiz-box" id="test-box">
-                <div class="quiz-top">
-                    <span class="quiz-level" id="test-remain">剩余 50 题</span>
-                    <span class="quiz-level" id="test-timer">用时 0.0 秒</span>
-                </div>
-                <div class="quiz-question" id="test-question">—</div>
-                <input type="text" class="answer-input" id="test-input" inputmode="numeric" placeholder="输入答案，按回车提交" autocomplete="off">
-                <div class="quiz-actions">
-                    <button class="btn primary" id="test-submit">提交 (Enter)</button>
-                    <button class="btn ghost" data-back>退出测试 (Esc)</button>
-                </div>
-                <div class="quiz-feedback" id="test-feedback"></div>
+        <!-- API 配置面板：对标 DSH 自定义模型 API -->
+        <div class="ai-config hidden" id="ai-config">
+            <div class="ai-config-head">
+                <h3>自定义模型 API</h3>
+                <button type="button" class="btn ghost small" id="ai-config-cancel"><svg class="ico"><use href="#i-x"/></svg>关闭</button>
             </div>
-            <div class="quiz-box result-box hidden" id="test-result">
-                <h3>测试结果</h3>
-                <div class="result-row"><span>正确</span><b id="res-correct">0</b></div>
-                <div class="result-row"><span>错误</span><b id="res-wrong">0</b></div>
-                <div class="result-row"><span>用时</span><b id="res-time">0.0 秒</b></div>
-                <div class="result-row earned"><span>本次得分</span><b id="res-earned">+0</b></div>
-                <button class="btn primary" data-back>返回主页</button>
-            </div>
-        </div>
-    </section>
+            <p class="ai-config-desc">连接中转站、自部署服务或其他兼容 OpenAI 协议的接口，需填写 API 地址、密钥与模型。配置仅保存在本机 <code>data.dat</code>；对话内容仅发送至你填写的接口地址。</p>
 
-    <!-- 智能（AI 对话） -->
-    <section class="page" id="page-smart">
-        <header class="subbar">
-            <button class="back-btn" data-back>‹ 返回</button>
-            <h2>🧠 人工智能</h2>
-            <div class="sub-score">输入 <b>Esc</b> 返回</div>
-        </header>
-        <div class="center-stage smart-stage">
-            <!-- AI 对话面板 -->
-            <div class="smart-pane" id="smart-pane-chat">
-                <div class="chat-panel">
-                    <div class="chat-toolbar">
-                        <div class="chat-title">
-                            <span class="chat-avatar">🤖</span>
-                            <div><b>AI 助手</b><small id="ai-model-label">未选择模型</small></div>
-                        </div>
-                        <div class="chat-tools">
-                            <select id="ai-model-select" class="ai-select" title="切换当前模型"></select>
-                            <button type="button" class="smart-status" id="ai-status" title="点击配置 API">○ 未配置 API</button>
-                            <label class="ai-detail-toggle" title="显示 API 详细信息" for="ai-detail-btn">
-                                <span>API 详情</span>
-                                <button type="button" class="ai-detail-btn" id="ai-detail-btn" role="switch" aria-checked="false" aria-label="API 详情"></button>
-                            </label>
-                            <button type="button" class="btn ghost small" id="ai-settings-btn">⚙ 配置 API</button>
-                            <button type="button" class="btn ghost small" id="ai-clear-btn">🗑 清空</button>
-                        </div>
-                    </div>
-                    <div class="chat-messages" id="ai-messages">
-                        <div class="chat-welcome" id="ai-welcome">
-                            <div class="chat-welcome-icon">✨</div>
-                            <h4>你好，我是 AI 助手</h4>
-                            <p>点击右上角 <b>⚙ 配置 API</b> 填入 OpenAI API Key（或任意 OpenAI 兼容接口），即可开始多轮对话。</p>
-                            <p class="chat-welcome-tip">支持多轮对话与流式逐字输出，随时可中途停止、清空对话，或在右上角切换模型与配置。</p>
-                        </div>
-                    </div>
-                    <div class="chat-attach hidden" id="ai-attach"><span id="ai-attach-name"></span><button type="button" id="ai-attach-remove" title="移除图片">✕</button></div>
-                    <div class="api-detail hidden" id="ai-api-detail">
-                        <span class="api-detail-item">已消耗 token <b id="ai-detail-tokens">0</b></span>
-                        <span class="api-detail-sep">·</span>
-                        <span class="api-detail-item">每秒 token <b id="ai-detail-speed">—</b></span>
-                        <span class="api-detail-sep">·</span>
-                        <span class="api-detail-item">已占用上下文 <b id="ai-detail-context">0 / 65,536</b></span>
-                    </div>
-                    <div class="chat-composer">
-                        <input type="file" id="ai-image-file" accept="image/*" class="hidden">
-                        <button type="button" class="btn ghost small ai-img-btn" id="ai-image-btn" title="附加图片（需模型支持图片输入）">🖼</button>
-                        <textarea id="ai-input" rows="2" placeholder="输入想问 AI 的问题，Enter 发送，Shift+Enter 换行" autocomplete="off"></textarea>
-                        <button type="button" class="btn primary" id="ai-send">发送</button>
-                    </div>
+            <div class="ai-provider-bar">
+                <label for="ai-provider-select">当前提供商</label>
+                <select id="ai-provider-select" class="ai-select"></select>
+                <button type="button" class="btn ghost small" id="ai-provider-add"><svg class="ico"><use href="#i-plus"/></svg>新建提供商</button>
+                <button type="button" class="btn ghost small" id="ai-provider-del">删除</button>
+            </div>
+            <div class="ai-presets">
+                <span>快捷填充：</span>
+                <button type="button" class="hw-preset" data-ai-preset="openai">OpenAI</button>
+                <button type="button" class="hw-preset" data-ai-preset="deepseek">DeepSeek</button>
+                <button type="button" class="hw-preset" data-ai-preset="ollama">本地 Ollama</button>
+            </div>
+
+            <div class="ai-grid">
+                <div class="ai-field">
+                    <label for="ai-provider-id">Provider ID</label>
+                    <input type="text" id="ai-provider-id" placeholder="acme-gateway" spellcheck="false">
+                    <span class="ai-hint">以小写字母开头的标识，在请求中唯一标识该提供商</span>
+                </div>
+                <div class="ai-field">
+                    <label for="ai-provider-name">显示名称</label>
+                    <input type="text" id="ai-provider-name" placeholder="显示名称" spellcheck="false">
+                </div>
+                <div class="ai-field">
+                    <label for="ai-protocol">API 协议</label>
+                    <select id="ai-protocol" class="ai-select"><option value="openai-chat-completions">OpenAI Chat Completions</option></select>
+                </div>
+                <div class="ai-field">
+                    <label for="ai-base">API 地址</label>
+                    <input type="text" id="ai-base" value="https://api.openai.com/v1" placeholder="https://gateway.example/v1" spellcheck="false">
+                </div>
+            </div>
+            <div class="ai-field">
+                <label for="ai-key">API 密钥</label>
+                <div class="ai-key-row">
+                    <input type="password" id="ai-key" placeholder="输入 API 密钥" autocomplete="off" spellcheck="false">
+                    <button type="button" class="btn ghost small" id="ai-key-toggle">显示</button>
                 </div>
             </div>
 
-            <!-- API 配置面板：对标 DSH 自定义模型 API -->
-            <div class="ai-config hidden" id="ai-config">
-                <div class="ai-config-head">
-                    <h3>⚙ 自定义模型 API</h3>
-                    <button type="button" class="btn ghost small" id="ai-config-cancel">✕ 关闭</button>
-                </div>
-                <p class="ai-config-desc">连接中转站、自部署服务或其他兼容 OpenAI 协议的接口，需填写 API 地址、密钥与模型。配置仅保存在本机 <code>data.dat</code>；对话内容仅发送至你填写的接口地址。</p>
+            <div class="ai-models-head">
+                <h4>模型</h4>
+                <button type="button" class="btn ghost small" id="ai-fetch-models">获取可用模型</button>
+            </div>
+            <div class="ai-model-list" id="ai-model-list"></div>
+            <div class="ai-model-actions">
+                <button type="button" class="btn ghost small" id="ai-model-add"><svg class="ico"><use href="#i-plus"/></svg>添加模型</button>
+            </div>
 
-                <div class="ai-provider-bar">
-                    <label for="ai-provider-select">当前提供商</label>
-                    <select id="ai-provider-select" class="ai-select"></select>
-                    <button type="button" class="btn ghost small" id="ai-provider-add">＋ 新建提供商</button>
-                    <button type="button" class="btn ghost small" id="ai-provider-del">删除</button>
-                </div>
-                <div class="ai-presets">
-                    <span>快捷填充：</span>
-                    <button type="button" class="hw-preset" data-ai-preset="openai">OpenAI</button>
-                    <button type="button" class="hw-preset" data-ai-preset="deepseek">DeepSeek</button>
-                    <button type="button" class="hw-preset" data-ai-preset="ollama">本地 Ollama</button>
-                </div>
-
+            <!-- 模型编辑子面板 -->
+            <div class="ai-model-editor hidden" id="ai-model-editor">
+                <div class="ai-model-editor-head"><b id="ai-model-editor-title">添加模型</b><button type="button" class="btn ghost small" id="ai-model-editor-close"><svg class="ico"><use href="#i-x"/></svg></button></div>
                 <div class="ai-grid">
                     <div class="ai-field">
-                        <label for="ai-provider-id">Provider ID</label>
-                        <input type="text" id="ai-provider-id" placeholder="acme-gateway" spellcheck="false">
-                        <span class="ai-hint">以小写字母开头的标识，在请求中唯一标识该提供商</span>
+                        <label for="ai-model-id">模型 ID</label>
+                        <input type="text" id="ai-model-id" placeholder="qwen3.5-9b" spellcheck="false">
                     </div>
                     <div class="ai-field">
-                        <label for="ai-provider-name">显示名称</label>
-                        <input type="text" id="ai-provider-name" placeholder="显示名称" spellcheck="false">
+                        <label for="ai-model-name">显示名称</label>
+                        <input type="text" id="ai-model-name" placeholder="qwen3.5-9b" spellcheck="false">
                     </div>
                     <div class="ai-field">
-                        <label for="ai-protocol">API 协议</label>
-                        <select id="ai-protocol" class="ai-select"><option value="openai-chat-completions">OpenAI Chat Completions</option></select>
+                        <label for="ai-context">上下文窗口</label>
+                        <input type="number" id="ai-context" min="1024" max="20000000" step="1024" value="65536">
+                        <span class="ai-hint">token 数，对话历史按此上限自动裁减</span>
                     </div>
                     <div class="ai-field">
-                        <label for="ai-base">API 地址</label>
-                        <input type="text" id="ai-base" value="https://api.openai.com/v1" placeholder="https://gateway.example/v1" spellcheck="false">
+                        <label for="ai-max-output">最大输出 token 数</label>
+                        <input type="number" id="ai-max-output" min="64" max="2000000" step="64" value="65536">
                     </div>
                 </div>
-                <div class="ai-field">
-                    <label for="ai-key">API 密钥</label>
-                    <div class="ai-key-row">
-                        <input type="password" id="ai-key" placeholder="输入 API 密钥" autocomplete="off" spellcheck="false">
-                        <button type="button" class="btn ghost small" id="ai-key-toggle">显示</button>
-                    </div>
-                </div>
-
-                <div class="ai-models-head">
-                    <h4>模型</h4>
-                    <button type="button" class="btn ghost small" id="ai-fetch-models">获取可用模型</button>
-                </div>
-                <div class="ai-model-list" id="ai-model-list"></div>
-                <div class="ai-model-actions">
-                    <button type="button" class="btn ghost small" id="ai-model-add">＋ 添加模型</button>
-                </div>
-
-                <!-- 模型编辑子面板 -->
-                <div class="ai-model-editor hidden" id="ai-model-editor">
-                    <div class="ai-model-editor-head"><b id="ai-model-editor-title">添加模型</b><button type="button" class="btn ghost small" id="ai-model-editor-close">✕</button></div>
-                    <div class="ai-grid">
-                        <div class="ai-field">
-                            <label for="ai-model-id">模型 ID</label>
-                            <input type="text" id="ai-model-id" placeholder="qwen3.5-9b" spellcheck="false">
-                        </div>
-                        <div class="ai-field">
-                            <label for="ai-model-name">显示名称</label>
-                            <input type="text" id="ai-model-name" placeholder="qwen3.5-9b" spellcheck="false">
-                        </div>
-                        <div class="ai-field">
-                            <label for="ai-context">上下文窗口</label>
-                            <input type="number" id="ai-context" min="1024" max="20000000" step="1024" value="65536">
-                            <span class="ai-hint">token 数，对话历史按此上限自动裁减</span>
-                        </div>
-                        <div class="ai-field">
-                            <label for="ai-max-output">最大输出 token 数</label>
-                            <input type="number" id="ai-max-output" min="64" max="2000000" step="64" value="65536">
-                        </div>
-                    </div>
-                    <div class="ai-model-opts">
-                        <span class="ai-opt-label">输入类型</span>
-                        <label class="ai-check"><input type="checkbox" id="ai-input-text" checked><span>文本</span></label>
-                        <label class="ai-check"><input type="checkbox" id="ai-input-image"><span>图片</span></label>
-                        <label class="ai-switch" for="ai-reasoning">
-                            <input type="checkbox" id="ai-reasoning">
-                            <span class="ai-switch-track"><span class="ai-switch-thumb"></span></span>
-                            <span>推理等级<small>开启后请求附带 reasoning_effort</small></span>
-                        </label>
-                    </div>
-                    <div class="ai-config-actions">
-                        <button type="button" class="btn primary small" id="ai-model-save">确定</button>
-                        <button type="button" class="btn ghost small" id="ai-model-editor-cancel">取消</button>
-                    </div>
-                </div>
-
-                <!-- 自动发现可用模型 -->
-                <div class="ai-discovered hidden" id="ai-discovered">
-                    <div class="ai-models-head"><h4>接口返回的可用模型</h4><button type="button" class="btn ghost small" id="ai-discovered-close">收起</button></div>
-                    <div class="ai-discovered-list" id="ai-discovered-list"></div>
-                    <div class="ai-config-actions"><button type="button" class="btn primary small" id="ai-discovered-import">导入勾选模型</button></div>
-                </div>
-
-                <div class="ai-field">
-                    <label for="ai-prompt">系统提示词 <span class="hw-hint">可选</span></label>
-                    <textarea id="ai-prompt" rows="3" spellcheck="false">你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。</textarea>
+                <div class="ai-model-opts">
+                    <span class="ai-opt-label">输入类型</span>
+                    <label class="ai-check"><input type="checkbox" id="ai-input-text" checked><span>文本</span></label>
+                    <label class="ai-check"><input type="checkbox" id="ai-input-image"><span>图片</span></label>
+                    <label class="ai-switch" for="ai-reasoning">
+                        <input type="checkbox" id="ai-reasoning">
+                        <span class="ai-switch-track"><span class="ai-switch-thumb"></span></span>
+                        <span>推理等级<small>开启后请求附带 reasoning_effort</small></span>
+                    </label>
                 </div>
                 <div class="ai-config-actions">
-                    <button type="button" class="btn primary" id="ai-config-save">保存配置</button>
-                    <button type="button" class="btn ghost" id="ai-config-test">测试连接</button>
-                </div>
-                <div class="notice" id="ai-config-notice"></div>
-            </div>
-        </div>
-    </section>
-
-    <!-- 游戏（虚线框分区：增加积分区 / 消耗积分区） -->
-    <section class="page" id="page-game">
-        <header class="subbar">
-            <button class="back-btn" data-back>‹ 返回</button>
-            <h2>🎮 游戏</h2>
-            <div class="sub-score">当前积分 <b id="game-score">0</b></div>
-        </header>
-        <div class="center-stage">
-            <div class="game-zones">
-                <section class="game-zone" id="zone-earn">
-                    <div class="game-zone-head"><span class="game-zone-icon">＋</span><h3>增加积分区</h3></div>
-                    <p class="game-zone-desc">在这里玩小游戏可赚取积分</p>
-                    <div class="game-zone-list" id="zone-earn-list">
-                        <button type="button" class="game-entry" id="g24-entry" title="进入 24点 页面">
-                            <span class="game-entry-icon">🃏</span>
-                            <span class="game-entry-main">
-                                <b>24点</b>
-                                <small>四则运算凑 24 · 每题 +10 分</small>
-                            </span>
-                            <span class="game-entry-meta" id="g24-entry-meta">最高连胜 0</span>
-                            <b class="game-entry-arrow">›</b>
-                        </button>
-                        <button type="button" class="game-entry" id="mole-entry" title="进入 口算打地鼠 页面">
-                            <span class="game-entry-icon">🔨</span>
-                            <span class="game-entry-main">
-                                <b>口算打地鼠</b>
-                                <small>看算式打正确答案 · 每题一次机会</small>
-                            </span>
-                            <span class="game-entry-meta" id="mole-entry-meta">最高连胜 0</span>
-                            <b class="game-entry-arrow">›</b>
-                        </button>
-                    </div>
-                </section>
-                <section class="game-zone" id="zone-spend">
-                    <div class="game-zone-head"><span class="game-zone-icon">−</span><h3>消耗积分区</h3></div>
-                    <p class="game-zone-desc">用积分兑换游玩时长，1 积分 = 1 秒</p>
-                    <div class="game-zone-list" id="zone-spend-list">
-                        <button type="button" class="game-entry" id="snake-entry" title="进入 经典贪吃蛇 页面">
-                            <span class="game-entry-icon">🐍</span>
-                            <span class="game-entry-main">
-                                <b>经典贪吃蛇</b>
-                                <small>方向键 / WASD · 1 积分 = 1 秒</small>
-                            </span>
-                            <span class="game-entry-meta" id="snake-entry-meta">最高 0 分</span>
-                            <b class="game-entry-arrow">›</b>
-                        </button>
-                        <button type="button" class="game-entry" id="fs-entry" title="进入 跟随贪吃蛇 页面">
-                            <span class="game-entry-icon">🖱️</span>
-                            <span class="game-entry-main">
-                                <b>跟随贪吃蛇</b>
-                                <small>鼠标引导持续前进 · 1 积分 = 1 秒</small>
-                            </span>
-                            <span class="game-entry-meta" id="fs-entry-meta">最高 0 分</span>
-                            <b class="game-entry-arrow">›</b>
-                        </button>
-                    </div>
-                </section>
-            </div>
-        </div>
-    </section>
-
-    <!-- 24点（游戏区内的独立页面，同一窗口内切换） -->
-    <section class="page" id="page-game-24">
-        <header class="subbar">
-            <button class="back-btn" data-back="game">‹ 返回</button>
-            <h2>🃏 24点</h2>
-            <div class="sub-score">当前积分 <b id="g24-score">0</b></div>
-        </header>
-        <div class="center-stage">
-            <div class="game24-page">
-                <div class="g24-intro">
-                    <h2>依次点选 <em>牌 → 运算符 → 牌</em>，两张牌合一，凑成 <em>24</em></h2>
-                    <p>不限时 · 分数直接显示 · 答对 +10 分 · 用提示后 +5 分 · 撤回与复位不扣分</p>
-                </div>
-
-                <div class="g24-stats-bar">
-                    <div class="g24-stat"><span>当前连胜</span><b id="g24-streak">0</b></div>
-                    <div class="g24-stat"><span>最高连胜</span><b id="g24-best">0</b></div>
-                    <div class="g24-stat"><span>累计解出</span><b id="g24-solved">0</b></div>
-                </div>
-
-                <div class="g24-table">
-                    <div class="g24-cards" id="g24-cards"></div>
-
-                    <div class="g24-feedback" id="g24-feedback"></div>
-                    <div class="g24-hint hidden" id="g24-hint"></div>
-
-                    <div class="g24-ops" id="g24-ops">
-                        <button type="button" class="g24-op" data-g24op="+">+</button>
-                        <button type="button" class="g24-op" data-g24op="−">−</button>
-                        <button type="button" class="g24-op" data-g24op="×">×</button>
-                        <button type="button" class="g24-op" data-g24op="÷">÷</button>
-                    </div>
-
-                    <div class="g24-actions">
-                        <button type="button" class="btn ghost" id="g24-undo">↶ 撤回</button>
-                        <button type="button" class="btn ghost" id="g24-reset">↺ 复位</button>
-                        <button type="button" class="btn primary" id="g24-submit">✓ 提交</button>
-                    </div>
-
-                    <div class="g24-actions sub">
-                        <button type="button" class="btn ghost" id="g24-hint-btn">💡 提示（得分减半）</button>
-                        <button type="button" class="btn ghost" id="g24-skip">⏭ 跳过本题</button>
-                    </div>
+                    <button type="button" class="btn primary small" id="ai-model-save"><svg class="ico"><use href="#i-check"/></svg>确定</button>
+                    <button type="button" class="btn ghost small" id="ai-model-editor-cancel">取消</button>
                 </div>
             </div>
+
+            <!-- 自动发现可用模型 -->
+            <div class="ai-discovered hidden" id="ai-discovered">
+                <div class="ai-models-head"><h4>接口返回的可用模型</h4><button type="button" class="btn ghost small" id="ai-discovered-close">收起</button></div>
+                <div class="ai-discovered-list" id="ai-discovered-list"></div>
+                <div class="ai-config-actions"><button type="button" class="btn primary small" id="ai-discovered-import">导入勾选模型</button></div>
+            </div>
+
+            <div class="ai-field">
+                <label for="ai-prompt">系统提示词 <span class="hw-hint">可选</span></label>
+                <textarea id="ai-prompt" rows="3" spellcheck="false">你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。</textarea>
+            </div>
+            <div class="ai-config-actions">
+                <button type="button" class="btn primary" id="ai-config-save">保存配置</button>
+                <button type="button" class="btn ghost" id="ai-config-test">测试连接</button>
+            </div>
+            <div class="notice" id="ai-config-notice"></div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- 口算打地鼠（游戏区内的独立页面，同一窗口内切换） -->
-    <section class="page" id="page-game-whack">
-        <header class="subbar">
-            <button class="back-btn" data-back="game">‹ 返回</button>
-            <h2>🔨 口算打地鼠</h2>
-            <div class="sub-score">当前积分 <b id="mole-score">0</b></div>
-        </header>
-        <div class="center-stage">
-            <div class="mole-page">
-                <div class="mole-intro">
-                    <h2>看准算式，点击地洞里冒出的<em>正确答案</em></h2>
-                    <p>每题只有一次机会 · 无论对错直接进入下一题（答错或超时连胜归零、不扣分）· 基础 +10 分，连击每题再 +2（上限 +20）</p>
+<!-- 游戏（虚线框分区：增加积分区 / 消耗积分区） -->
+<section class="page" id="page-game">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-pad"/></svg>游戏</h2>
+        <div class="sub-score">当前积分 <b id="game-score">0</b></div>
+    </header>
+    <div class="center-stage">
+        <div class="game-zones">
+            <section class="game-zone" id="zone-earn">
+                <div class="game-zone-head"><span class="game-zone-icon">＋</span><h3>增加积分区</h3></div>
+                <p class="game-zone-desc">在这里玩小游戏可赚取积分</p>
+                <div class="game-zone-list" id="zone-earn-list">
+                    <button type="button" class="game-entry" id="g24-entry" title="进入 24点 页面">
+                        <span class="game-entry-icon"><svg class="ico"><use href="#i-grid"/></svg></span>
+                        <span class="game-entry-main">
+                            <b>24点</b>
+                            <small>四则运算凑 24 · 每题 +10 分</small>
+                        </span>
+                        <span class="game-entry-meta" id="g24-entry-meta">最高连胜 0</span>
+                        <b class="game-entry-arrow"><svg class="ico"><use href="#i-chev"/></svg></b>
+                    </button>
+                    <button type="button" class="game-entry" id="mole-entry" title="进入 口算打地鼠 页面">
+                        <span class="game-entry-icon"><svg class="ico"><use href="#i-hammer"/></svg></span>
+                        <span class="game-entry-main">
+                            <b>口算打地鼠</b>
+                            <small>看算式打正确答案 · 每题一次机会</small>
+                        </span>
+                        <span class="game-entry-meta" id="mole-entry-meta">最高连胜 0</span>
+                        <b class="game-entry-arrow"><svg class="ico"><use href="#i-chev"/></svg></b>
+                    </button>
+                </div>
+            </section>
+            <section class="game-zone" id="zone-spend">
+                <div class="game-zone-head"><span class="game-zone-icon">−</span><h3>消耗积分区</h3></div>
+                <p class="game-zone-desc">用积分兑换游玩时长，1 积分 = 1 秒</p>
+                <div class="game-zone-list" id="zone-spend-list">
+                    <button type="button" class="game-entry" id="snake-entry" title="进入 经典贪吃蛇 页面">
+                        <span class="game-entry-icon"><svg class="ico"><use href="#i-snake"/></svg></span>
+                        <span class="game-entry-main">
+                            <b>经典贪吃蛇</b>
+                            <small>方向键 / WASD · 1 积分 = 1 秒</small>
+                        </span>
+                        <span class="game-entry-meta" id="snake-entry-meta">最高 0 分</span>
+                        <b class="game-entry-arrow"><svg class="ico"><use href="#i-chev"/></svg></b>
+                    </button>
+                    <button type="button" class="game-entry" id="fs-entry" title="进入 跟随贪吃蛇 页面">
+                        <span class="game-entry-icon"><svg class="ico"><use href="#i-mouse"/></svg></span>
+                        <span class="game-entry-main">
+                            <b>跟随贪吃蛇</b>
+                            <small>鼠标引导持续前进 · 1 积分 = 1 秒</small>
+                        </span>
+                        <span class="game-entry-meta" id="fs-entry-meta">最高 0 分</span>
+                        <b class="game-entry-arrow"><svg class="ico"><use href="#i-chev"/></svg></b>
+                    </button>
+                </div>
+            </section>
+        </div>
+    </div>
+</section>
+
+<!-- 24点（游戏区内的独立页面，同一窗口内切换） -->
+<section class="page" id="page-game-24">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="game"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-grid"/></svg>24点</h2>
+        <div class="sub-score">当前积分 <b id="g24-score">0</b></div>
+    </header>
+    <div class="center-stage">
+        <div class="game24-page">
+            <div class="g24-intro">
+                <h2>依次点选 <em>牌 → 运算符 → 牌</em>，两张牌合一，凑成 <em>24</em></h2>
+                <p>不限时 · 分数直接显示 · 答对 +10 分 · 用提示后 +5 分 · 撤回与复位不扣分</p>
+            </div>
+
+            <div class="g24-stats-bar">
+                <div class="g24-stat"><span>当前连胜</span><b id="g24-streak">0</b></div>
+                <div class="g24-stat"><span>最高连胜</span><b id="g24-best">0</b></div>
+                <div class="g24-stat"><span>累计解出</span><b id="g24-solved">0</b></div>
+            </div>
+
+            <div class="g24-table">
+                <div class="g24-cards" id="g24-cards"></div>
+
+                <div class="g24-feedback" id="g24-feedback"></div>
+                <div class="g24-hint hidden" id="g24-hint"></div>
+
+                <div class="g24-ops" id="g24-ops">
+                    <button type="button" class="g24-op" data-g24op="+">+</button>
+                    <button type="button" class="g24-op" data-g24op="−">−</button>
+                    <button type="button" class="g24-op" data-g24op="×">×</button>
+                    <button type="button" class="g24-op" data-g24op="÷">÷</button>
                 </div>
 
-                <div class="mole-stats-bar">
-                    <div class="mole-stat"><span>当前连胜</span><b id="mole-streak">0</b></div>
-                    <div class="mole-stat"><span>最高连胜</span><b id="mole-best">0</b></div>
-                    <div class="mole-stat"><span>本局打中</span><b id="mole-hits">0</b></div>
-                    <div class="mole-stat"><span>累计打中</span><b id="mole-total">0</b></div>
+                <div class="g24-actions">
+                    <button type="button" class="btn ghost" id="g24-undo"><svg class="ico"><use href="#i-undo"/></svg>撤回</button>
+                    <button type="button" class="btn ghost" id="g24-reset"><svg class="ico"><use href="#i-reset"/></svg>复位</button>
+                    <button type="button" class="btn primary" id="g24-submit"><svg class="ico"><use href="#i-check"/></svg>提交</button>
                 </div>
 
-                <div class="mole-question-box">
-                    <div class="mole-question" id="mole-question">— = ?</div>
-                    <div class="mole-timer-row">
-                        <span class="mole-timer-label">剩余时间</span>
-                        <div class="mole-timebar"><div class="mole-timebar-fill" id="mole-timebar"></div></div>
-                        <b class="mole-left" id="mole-left">5.0s</b>
-                    </div>
-                </div>
-
-                <div class="mole-board" id="mole-board">
-                    <div class="mole-hole" data-molecell="0"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="1"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="2"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="3"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="4"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="5"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="6"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="7"><span class="mole-candidate"></span></div>
-                    <div class="mole-hole" data-molecell="8"><span class="mole-candidate"></span></div>
-                    <div class="snake-overlay" id="mole-overlay">
-                        <div class="snake-overlay-card">
-                            <div class="snake-overlay-icon" id="mole-overlay-icon">🔨</div>
-                            <h3 id="mole-overlay-title">本局成绩</h3>
-                            <p id="mole-overlay-desc">统计本局打中题数与最高连胜。</p>
-                            <button type="button" class="btn primary" id="mole-overlay-btn">再来一局</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="mole-feedback" id="mole-feedback"></div>
-                <div class="snake-controls" style="justify-content:center;margin-top:6px">
-                    <button type="button" class="btn ghost" id="mole-finish-btn">🏁 结束本局</button>
+                <div class="g24-actions sub">
+                    <button type="button" class="btn ghost" id="g24-hint-btn"><svg class="ico"><use href="#i-bulb"/></svg>提示（得分减半）</button>
+                    <button type="button" class="btn ghost" id="g24-skip"><svg class="ico"><use href="#i-skip"/></svg>跳过本题</button>
                 </div>
             </div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- 贪吃蛇（消耗积分区独立页面，同一窗口内切换；1 积分 = 1 秒） -->
-    <section class="page" id="page-game-snake">
-        <header class="subbar">
-            <button class="back-btn" data-back="game">‹ 返回</button>
-            <h2>🐍 经典贪吃蛇</h2>
-            <div class="sub-score">当前积分 <b id="snake-score">0</b></div>
-        </header>
-        <div class="center-stage">
-            <div class="snake-page">
-                <div class="snake-intro">
-                    <h2>按 <em>1 积分 = 1 秒</em> 兑换游玩时长，积分耗尽即结束</h2>
-                    <p>方向键 / WASD 移动 · 空格暂停 · 未死亡残局自动存 game_saves/，下次进入可继续</p>
+<!-- 口算打地鼠（游戏区内的独立页面，同一窗口内切换） -->
+<section class="page" id="page-game-whack">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="game"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-hammer"/></svg>口算打地鼠</h2>
+        <div class="sub-score">当前积分 <b id="mole-score">0</b></div>
+    </header>
+    <div class="center-stage">
+        <div class="mole-page">
+            <div class="mole-intro">
+                <h2>看准算式，点击地洞里冒出的<em>正确答案</em></h2>
+                <p>每题只有一次机会 · 无论对错直接进入下一题（答错或超时连胜归零、不扣分）· 基础 +10 分，连击每题再 +2（上限 +20）</p>
+            </div>
+
+            <div class="mole-stats-bar">
+                <div class="mole-stat"><span>当前连胜</span><b id="mole-streak">0</b></div>
+                <div class="mole-stat"><span>最高连胜</span><b id="mole-best">0</b></div>
+                <div class="mole-stat"><span>本局打中</span><b id="mole-hits">0</b></div>
+                <div class="mole-stat"><span>累计打中</span><b id="mole-total">0</b></div>
+            </div>
+
+            <div class="mole-question-box">
+                <div class="mole-question" id="mole-question">— = ?</div>
+                <div class="mole-timer-row">
+                    <span class="mole-timer-label">剩余时间</span>
+                    <div class="mole-timebar"><div class="mole-timebar-fill" id="mole-timebar"></div></div>
+                    <b class="mole-left" id="mole-left">5.0s</b>
                 </div>
+            </div>
 
-                <div class="snake-stats-bar">
-                    <div class="snake-stat"><span>剩余时间</span><b id="snake-time">0s</b></div>
-                    <div class="snake-stat"><span>本局得分</span><b id="snake-score-val">0</b></div>
-                    <div class="snake-stat"><span>蛇身长度</span><b id="snake-len">3</b></div>
-                    <div class="snake-stat"><span>历史最佳</span><b id="snake-best">0</b></div>
-                </div>
-
-                <div class="snake-timebar"><div class="snake-timebar-fill" id="snake-timebar"></div></div>
-
-                <div class="snake-board" id="snake-board">
-                    <div class="snake-grid" id="snake-grid"></div>
-                    <div class="snake-overlay" id="snake-overlay">
-                        <div class="snake-overlay-card">
-                            <div class="snake-overlay-icon" id="snake-overlay-icon">🐍</div>
-                            <h3 id="snake-overlay-title">积分不足</h3>
-                            <p id="snake-overlay-desc">当前积分 ≤ 0，无法开始消耗积分的游戏。</p>
-                            <button type="button" class="btn primary" id="snake-overlay-btn">返回游戏页</button>
-                        </div>
+            <div class="mole-board" id="mole-board">
+                <div class="mole-hole" data-molecell="0"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="1"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="2"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="3"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="4"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="5"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="6"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="7"><span class="mole-candidate"></span></div>
+                <div class="mole-hole" data-molecell="8"><span class="mole-candidate"></span></div>
+                <div class="snake-overlay" id="mole-overlay">
+                    <div class="snake-overlay-card">
+                        <div class="snake-overlay-icon" id="mole-overlay-icon"><svg class="ico"><use href="#i-hammer"/></svg></div>
+                        <h3 id="mole-overlay-title">本局成绩</h3>
+                        <p id="mole-overlay-desc">统计本局打中题数与最高连胜。</p>
+                        <button type="button" class="btn primary" id="mole-overlay-btn">再来一局</button>
                     </div>
                 </div>
+            </div>
 
-                <div class="snake-controls">
-                    <button type="button" class="btn ghost" id="snake-pause-btn">⏸ 暂停</button>
-                    <button type="button" class="btn ghost" id="snake-new-btn">↻ 开新局</button>
-                    <span class="snake-control-tip">暂停或离开页面立即停表并保存残局，不后台扣费</span>
-                </div>
+            <div class="mole-feedback" id="mole-feedback"></div>
+            <div class="snake-controls mole-controls">
+                <button type="button" class="btn ghost" id="mole-finish-btn"><svg class="ico"><use href="#i-flag"/></svg>结束本局</button>
             </div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- 跟随贪吃蛇（消耗积分区独立页面，同一窗口内切换；鼠标引导自由移动，1 积分 = 1 秒） -->
-    <section class="page" id="page-game-snake-follow">
-        <header class="subbar">
-            <button class="back-btn" data-back="game">‹ 返回</button>
-            <h2>🖱️ 跟随贪吃蛇</h2>
-            <div class="sub-score">当前积分 <b id="fs-score">0</b></div>
-        </header>
-        <div class="center-stage">
-            <div class="snake-page">
-                <div class="snake-intro">
-                    <h2>移动鼠标引导蛇头<em>持续前进</em>，越过鼠标会掉头，按 <em>1 积分 = 1 秒</em> 兑换时长</h2>
-                    <p>撞到自己即判负 · 碰边界反弹 · 吃食物只记本局成绩，不返还积分 · 未结束残局自动存 game_saves/</p>
-                </div>
+<!-- 贪吃蛇（消耗积分区独立页面，同一窗口内切换；1 积分 = 1 秒） -->
+<section class="page" id="page-game-snake">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="game"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-snake"/></svg>经典贪吃蛇</h2>
+        <div class="sub-score">当前积分 <b id="snake-score">0</b></div>
+    </header>
+    <div class="center-stage">
+        <div class="snake-page">
+            <div class="snake-intro">
+                <h2>按 <em>1 积分 = 1 秒</em> 兑换游玩时长，积分耗尽即结束</h2>
+                <p>方向键 / WASD 移动 · 空格暂停 · 未死亡残局自动存 game_saves/，下次进入可继续</p>
+            </div>
 
-                <div class="snake-stats-bar">
-                    <div class="snake-stat"><span>剩余时间</span><b id="fs-time">0s</b></div>
-                    <div class="snake-stat"><span>本局得分</span><b id="fs-score-val">0</b></div>
-                    <div class="snake-stat"><span>蛇身长度</span><b id="fs-len">4</b></div>
-                    <div class="snake-stat"><span>历史最佳</span><b id="fs-best">0</b></div>
-                </div>
+            <div class="snake-stats-bar">
+                <div class="snake-stat"><span>剩余时间</span><b id="snake-time">0s</b></div>
+                <div class="snake-stat"><span>本局得分</span><b id="snake-score-val">0</b></div>
+                <div class="snake-stat"><span>蛇身长度</span><b id="snake-len">3</b></div>
+                <div class="snake-stat"><span>历史最佳</span><b id="snake-best">0</b></div>
+            </div>
 
-                <div class="snake-timebar"><div class="snake-timebar-fill" id="fs-timebar"></div></div>
+            <div class="snake-timebar"><div class="snake-timebar-fill" id="snake-timebar"></div></div>
 
-                <div class="snake-board fs-board" id="fs-board">
-                    <svg class="fs-stage" id="fs-stage" viewBox="0 0 400 300" preserveAspectRatio="none" aria-label="跟随贪吃蛇活动区"></svg>
-                    <div class="snake-overlay" id="fs-overlay">
-                        <div class="snake-overlay-card">
-                            <div class="snake-overlay-icon" id="fs-overlay-icon">🖱️</div>
-                            <h3 id="fs-overlay-title">积分不足</h3>
-                            <p id="fs-overlay-desc">当前积分 ≤ 0，无法开始消耗积分的游戏。</p>
-                            <button type="button" class="btn primary" id="fs-overlay-btn">返回游戏页</button>
-                        </div>
+            <div class="snake-board" id="snake-board">
+                <div class="snake-grid" id="snake-grid"></div>
+                <div class="snake-overlay" id="snake-overlay">
+                    <div class="snake-overlay-card">
+                        <div class="snake-overlay-icon" id="snake-overlay-icon"><svg class="ico"><use href="#i-snake"/></svg></div>
+                        <h3 id="snake-overlay-title">积分不足</h3>
+                        <p id="snake-overlay-desc">当前积分 ≤ 0，无法开始消耗积分的游戏。</p>
+                        <button type="button" class="btn primary" id="snake-overlay-btn">返回游戏页</button>
                     </div>
                 </div>
+            </div>
 
-                <div class="snake-controls">
-                    <button type="button" class="btn ghost" id="fs-pause-btn">⏸ 暂停</button>
-                    <button type="button" class="btn ghost" id="fs-new-btn">↻ 开新局</button>
-                    <span class="snake-control-tip">在上方区域移动鼠标引导蛇 · 暂停或离开页面立即停表并保存残局</span>
-                </div>
+            <div class="snake-controls">
+                <button type="button" class="btn ghost" id="snake-pause-btn"><svg class="ico"><use href="#i-pause"/></svg>暂停</button>
+                <button type="button" class="btn ghost" id="snake-new-btn"><svg class="ico"><use href="#i-new"/></svg>开新局</button>
+                <span class="snake-control-tip">暂停或离开页面立即停表并保存残局，不后台扣费</span>
             </div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- 设置 -->
-    <section class="page" id="page-settings">
-        <header class="subbar">
-            <button class="back-btn" data-back>‹ 返回</button>
-            <h2>⚙️ 设置</h2>
-        </header>
-        <div class="center-stage">
-            <div class="settings-list">
-                <button class="setting-item" data-setting="about"><span>ℹ️</span> 关于 <b>›</b></button>
-                <button class="setting-item" data-setting="personalize"><span>🎨</span> 个性化 <b>›</b></button>
-                <button class="setting-item" data-setting="update"><span>⬆️</span> 更新 <b>›</b></button>
-                <button class="setting-item" data-setting="help"><span>❓</span> 帮助 <b>›</b></button>
-                <button class="setting-item" data-setting="thanks"><span>🙏</span> 鸣谢 <b>›</b></button>
+<!-- 跟随贪吃蛇（消耗积分区独立页面，同一窗口内切换；鼠标引导自由移动，1 积分 = 1 秒） -->
+<section class="page" id="page-game-snake-follow">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="game"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-mouse"/></svg>跟随贪吃蛇</h2>
+        <div class="sub-score">当前积分 <b id="fs-score">0</b></div>
+    </header>
+    <div class="center-stage">
+        <div class="snake-page">
+            <div class="snake-intro">
+                <h2>移动鼠标引导蛇头<em>持续前进</em>，越过鼠标会掉头，按 <em>1 积分 = 1 秒</em> 兑换时长</h2>
+                <p>撞到自己即判负 · 碰边界反弹 · 吃食物只记本局成绩，不返还积分 · 未结束残局自动存 game_saves/</p>
             </div>
-        </div>
-    </section>
 
-    <!-- 更新（二级菜单） -->
-    <section class="page" id="page-update">
-        <header class="subbar">
-            <button class="back-btn" data-back="settings">‹ 返回</button>
-            <h2>⬆️ 更新</h2>
-        </header>
-        <div class="center-stage">
-            <div class="settings-list">
-                <button class="setting-item" data-open="update"><span>🌐</span> Github 更新 <b>›</b></button>
-                <button class="setting-item disabled" disabled title="暂未开放"><span>🤖</span> 自动更新 <b>敬请期待</b></button>
+            <div class="snake-stats-bar">
+                <div class="snake-stat"><span>剩余时间</span><b id="fs-time">0s</b></div>
+                <div class="snake-stat"><span>本局得分</span><b id="fs-score-val">0</b></div>
+                <div class="snake-stat"><span>蛇身长度</span><b id="fs-len">4</b></div>
+                <div class="snake-stat"><span>历史最佳</span><b id="fs-best">0</b></div>
             </div>
-        </div>
-    </section>
 
-    <!-- 关于 -->
-    <section class="page" id="page-about">
-        <header class="subbar">
-            <button class="back-btn" data-back="settings">‹ 返回</button>
-            <h2>ℹ️ 关于</h2>
-        </header>
-        <div class="center-stage">
-            <div class="panel">
-                <div class="panel-icon">📌</div>
-                <h3>Student-Nightmare-Neo</h3>
-                <p>基于 WebView2 的学生数学口算练习程序，完全离线，界面使用 HTML/CSS/JS 构建。</p>
-                <div class="about-table">
-                    <div><span>版本</span><b id="about-version">1.2.0</b></div>
-                    <div><span>作者</span><b>Francis442024</b></div>
-                    <div><span>许可证</span><b>GPL-3.0</b></div>
-                    <div><span>技术</span><b>WebView2 + C++</b></div>
-                </div>
-            </div>
-        </div>
-    </section>
+            <div class="snake-timebar"><div class="snake-timebar-fill" id="fs-timebar"></div></div>
 
-    <!-- 个性化 -->
-    <section class="page" id="page-personalize">
-        <header class="subbar">
-            <button class="back-btn" data-back="settings">‹ 返回</button>
-            <h2>🎨 个性化</h2>
-        </header>
-        <div class="center-stage">
-            <div class="panel">
-                <h3>主题外观</h3>
-                <div class="theme-grid" id="theme-grid">
-                    <button class="theme-swatch" data-theme="auto"><span class="swatch" style="background:linear-gradient(135deg,#1f2430,#e8edf5)"></span>跟随系统</button>
-                    <button class="theme-swatch" data-theme="dark"><span class="swatch" style="background:#12151c"></span>深色</button>
-                    <button class="theme-swatch" data-theme="light"><span class="swatch" style="background:#f5f7fb"></span>浅色</button>
-                    <button class="theme-swatch" data-theme="green"><span class="swatch" style="background:#0e2a1f"></span>深绿</button>
-                    <button class="theme-swatch" data-theme="blue"><span class="swatch" style="background:#dbeafe"></span>浅蓝</button>
-                </div>
-                <div class="dyn-bg-row">
-                    <div class="dyn-bg-copy">
-                        <b>✨ 动态背景</b>
-                        <small>背景光斑随主题随机、柔和地流动；关闭即暂停在当前画面</small>
+            <div class="snake-board fs-board" id="fs-board">
+                <svg class="fs-stage" id="fs-stage" viewBox="0 0 400 300" preserveAspectRatio="none" aria-label="跟随贪吃蛇活动区"></svg>
+                <div class="snake-overlay" id="fs-overlay">
+                    <div class="snake-overlay-card">
+                        <div class="snake-overlay-icon" id="fs-overlay-icon"><svg class="ico"><use href="#i-mouse"/></svg></div>
+                        <h3 id="fs-overlay-title">积分不足</h3>
+                        <p id="fs-overlay-desc">当前积分 ≤ 0，无法开始消耗积分的游戏。</p>
+                        <button type="button" class="btn primary" id="fs-overlay-btn">返回游戏页</button>
                     </div>
-                    <label class="ai-detail-toggle dyn-bg-toggle" id="dyn-bg-toggle">
-                        <button type="button" class="ai-detail-btn" id="dyn-bg-btn" role="switch" aria-checked="false" aria-label="动态背景"></button>
-                    </label>
-                </div>
-                <div class="dyn-bg-row glass-row" id="glass-row">
-                    <div class="dyn-bg-copy">
-                        <b>🪟 液态玻璃 <span class="beta-badge">Beta</span></b>
-                        <small>所有卡片启用折射、镜面高光与边缘光泽，强度可自由调节</small>
-                    </div>
-                    <label class="ai-detail-toggle dyn-bg-toggle" id="glass-toggle">
-                        <button type="button" class="ai-detail-btn" id="glass-btn" role="switch" aria-checked="false" aria-label="液态玻璃"></button>
-                    </label>
-                </div>
-                <div class="glass-strength-row" id="glass-strength-row">
-                    <span>效果强度</span>
-                    <input type="range" id="glass-strength" min="0" max="100" step="1" value="65" aria-label="液态玻璃效果强度">
-                    <output id="glass-strength-val">65%</output>
                 </div>
             </div>
-        </div>
-    </section>
 
-    <!-- 帮助（软件内渲染 Markdown） -->
-    <section class="page" id="page-help">
-        <header class="subbar">
-            <button class="back-btn" data-back="settings">‹ 返回</button>
-            <h2>❓ 使用帮助</h2>
-        </header>
-        <div class="center-stage">
-            <article class="md-body" id="help-body"></article>
+            <div class="snake-controls">
+                <button type="button" class="btn ghost" id="fs-pause-btn"><svg class="ico"><use href="#i-pause"/></svg>暂停</button>
+                <button type="button" class="btn ghost" id="fs-new-btn"><svg class="ico"><use href="#i-new"/></svg>开新局</button>
+                <span class="snake-control-tip">在上方区域移动鼠标引导蛇 · 暂停或离开页面立即停表并保存残局</span>
+            </div>
         </div>
-    </section>
+    </div>
+</section>
 
-    <!-- 鸣谢（全窗口视频播放，点击画面或按 Esc 退出） -->
-    <section class="page" id="page-thanks">
-        <div class="thanks-stage" id="thanks-stage">
-            <video id="thanks-video" src="http://snn.local/Thanks.mp4" playsinline preload="auto"></video>
+<!-- 设置 -->
+<section class="page" id="page-settings">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-settings"/></svg>设置</h2>
+    </header>
+    <div class="center-stage">
+        <div class="settings-list">
+            <button type="button" class="setting-item" data-setting="about"><svg class="ico"><use href="#i-info"/></svg>关于 <b><svg class="ico"><use href="#i-chev"/></svg></b></button>
+            <button type="button" class="setting-item" data-setting="personalize"><svg class="ico"><use href="#i-palette"/></svg>个性化 <b><svg class="ico"><use href="#i-chev"/></svg></b></button>
+            <button type="button" class="setting-item" data-setting="update"><svg class="ico"><use href="#i-sync"/></svg>更新 <b><svg class="ico"><use href="#i-chev"/></svg></b></button>
+            <button type="button" class="setting-item" data-setting="help"><svg class="ico"><use href="#i-help"/></svg>帮助 <b><svg class="ico"><use href="#i-chev"/></svg></b></button>
+            <button type="button" class="setting-item" data-setting="thanks"><svg class="ico"><use href="#i-heart"/></svg>鸣谢 <b><svg class="ico"><use href="#i-chev"/></svg></b></button>
         </div>
-    </section>
+    </div>
+</section>
+
+<!-- 更新（二级菜单） -->
+<section class="page" id="page-update">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="settings"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-sync"/></svg>更新</h2>
+    </header>
+    <div class="center-stage">
+        <div class="settings-list">
+            <button type="button" class="setting-item" data-open="update"><svg class="ico"><use href="#i-globe"/></svg>Github 更新 <b><svg class="ico"><use href="#i-chev"/></svg></b></button>
+            <button type="button" class="setting-item disabled" disabled title="暂未开放"><svg class="ico"><use href="#i-bot"/></svg>自动更新 <b>敬请期待</b></button>
+        </div>
+    </div>
+</section>
+
+<!-- 关于 -->
+<section class="page" id="page-about">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="settings"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-info"/></svg>关于</h2>
+    </header>
+    <div class="center-stage">
+        <div class="panel">
+            <div class="about-brand"><span class="brand-mark large"><img class="brand-img" data-app-icon src="../resources/app.ico" alt="Student-Nightmare-Neo"></span></div>
+            <h3>Student-Nightmare-Neo</h3>
+            <p>基于 Electron 的学生数学口算练习程序，完全离线，界面使用 HTML/CSS/JS 构建，业务逻辑由 C++ 引擎实现。</p>
+            <div class="about-table">
+                <div><span>版本</span><b id="about-version">1.3.0</b></div>
+                <div><span>作者</span><b>Francis442024</b></div>
+                <div><span>许可证</span><b>GPL-3.0</b></div>
+                <div><span>技术</span><b>Electron + C++</b></div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- 个性化 -->
+<section class="page" id="page-personalize">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="settings"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-palette"/></svg>个性化</h2>
+    </header>
+    <div class="center-stage">
+        <div class="panel">
+            <h3>主题外观</h3>
+            <div class="theme-grid" id="theme-grid">
+                <button type="button" class="theme-swatch" data-theme="auto"><span class="swatch swatch-auto"></span>跟随系统</button>
+                <button type="button" class="theme-swatch" data-theme="dark"><span class="swatch" style="background:#0d1018"></span>深色</button>
+                <button type="button" class="theme-swatch" data-theme="light"><span class="swatch" style="background:#eaf0f9"></span>浅色</button>
+                <button type="button" class="theme-swatch" data-theme="green"><span class="swatch" style="background:#0c1a15"></span>深绿</button>
+                <button type="button" class="theme-swatch" data-theme="blue"><span class="swatch" style="background:#e4eff8"></span>浅蓝</button>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- 帮助（软件内渲染 Markdown） -->
+<section class="page" id="page-help">
+    <header class="subbar">
+        <button type="button" class="back-btn" data-back="settings"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <h2><svg class="ico"><use href="#i-help"/></svg>使用帮助</h2>
+    </header>
+    <div class="center-stage">
+        <article class="md-body" id="help-body"></article>
+    </div>
+</section>
+
+<!-- 鸣谢（全窗口视频播放，点击画面或按 Esc 退出） -->
+<section class="page" id="page-thanks">
+    <div class="thanks-stage" id="thanks-stage">
+        <video id="thanks-video" src="http://snn.local/Thanks.mp4" playsinline preload="auto"></video>
+    </div>
+</section>
 </div>
 
 <!-- Toast -->
 <div class="toast" id="toast"></div>
 
 <script src="app.js"></script>
+<script src="icons.js"></script>
 </body>
 </html>

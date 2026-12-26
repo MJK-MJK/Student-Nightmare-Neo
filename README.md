@@ -2,11 +2,11 @@
 
 一款 Windows 图形化**学生练习程序**，界面与交互均为中文。它面向学生提供数学口算练习：闯关模式、限时测试、自动生成作业，并通过积分和等级系统记录练习进度；同时提供 AI 对话等辅助功能。除「人工智能」页可选的 AI 对话外，程序默认离线运行，不联网、不收集任何数据；AI 对话的内容仅发送至用户自行配置的 OpenAI 兼容接口。
 
-界面由 HTML/CSS 构建、通过 WebView2 承载，视觉现代；**所有原有功能逻辑（出题、判分、积分、等级、计算器、作业生成）均由 C++ 实现**，Web 层负责渲染界面、转发用户操作，以及按用户配置直接调用 OpenAI 兼容对话接口；API 配置由 C++ 统一持久化到 `data.dat`。
+界面由 HTML/CSS 构建，**所有原有功能逻辑（出题、判分、积分、等级、计算器、作业生成）均由 C++ 实现**，Web 层负责渲染界面、转发用户操作，以及按用户配置直接调用 OpenAI 兼容对话接口；API 配置由 C++ 统一持久化到 `data.dat`。界面可由两种外壳承载，二者共用同一份 `ui/` 与同一份 C++ 源码：**Electron 版**（新版界面，默认）与 **WebView2 版**（旧版，仍可编译运行）。
 
 > 项目原名 `Student-NightmarePreview`，源码由 Francis442024 编写，以 GPL-3.0 协议开源。
 >
-> **当前版本：1.2.0**（正式版，2026-12-25；版本号由根目录 `version.json` 统一提供，安装程序构建时读取该文件）。本版新增「口算打地鼠」、动态背景与 Beta 液态玻璃效果，并优化玻璃光源的跨卡片连续性与 toast 布局。
+> **当前版本：1.3.0**（正式版，2026-12-26；版本号由根目录 `version.json` 统一提供，安装程序构建时读取该文件）。本版将界面重构为 Electron 毛玻璃卡片风，支持 Windows 11 桌面亚克力与主题背景色，修复帮助文档路径与 AI 头像乱码；保留「口算打地鼠」等全部功能，移除动态背景与液态玻璃，并延续 1.2.2 的完整运行库打包与依赖闭包校验。
 
 ## 功能特性
 
@@ -59,7 +59,7 @@
 
 **作业排版**：作业以 Word 文档输出，版式参照常见数学教辅题卡：居中标题 + 参数摘要，姓名/班级/日期/用时/得分信息栏，题目按题型分组（一、加法运算 / 二、减法运算 / 三、乘法运算 / 四、除法运算）并连续编号、带答题横线，题目区双栏排版以节省纸张；「附带参考答案」开关开启时末尾另起一页附答案，关闭时文档以双栏题目区结束、不留空白页。docx 由 C++ 直接生成——用标准库实现 CRC32 与 store 模式 ZIP 打包最小 OOXML 部件（document.xml / styles.xml / 内容类型与关系文件），不依赖任何第三方库，Word 与 WPS 均可正常打开与打印。
 
-**用户数据统一存档 `data.dat`**：所有需要跨会话保留的用户数据集中存放在项目根目录的单个加密二进制文件 `data.dat`，包括：积分、大闯关累计正确题数（决定等级）、界面主题、动态背景开关、作业偏好（题目数量、题型、数字范围/难度、整除开关、答案开关）、人工智能 API 配置（当前 API Key / Base URL / 模型名 / 系统提示词，以及记录键 13 中 Base64 编码的完整 Provider 与逐模型配置 JSON）。积分与正确题数用 64 位高精度整数存储与运算，避免累计加减溢出；任一变动后立即落盘，关闭程序或崩溃都不丢失。旧版 12 条记录存档可自动兼容并迁移为默认单 Provider 配置。
+**用户数据统一存档 `data.dat`**：所有需要跨会话保留的用户数据集中存放在项目根目录的单个加密二进制文件 `data.dat`，包括：积分、大闯关累计正确题数（决定等级）、界面主题、已废弃的动态背景开关（界面已移除）、作业偏好（题目数量、题型、数字范围/难度、整除开关、答案开关）、人工智能 API 配置（当前 API Key / Base URL / 模型名 / 系统提示词，以及记录键 13 中 Base64 编码的完整 Provider 与逐模型配置 JSON）。积分与正确题数用 64 位高精度整数存储与运算，避免累计加减溢出；任一变动后立即落盘，关闭程序或崩溃都不丢失。旧版 12 条记录存档可自动兼容并迁移为默认单 Provider 配置。
 
 存档为记录型格式：`文件标识("SNDT") + 版本 + 记录数 + 若干记录 + 64 位 FNV-1a 校验和`。每条记录为 `[键:1][类型:1][长度:4][载荷]`，整数用高低半字混淆加密、字符串用按位置派生的流异或，整体受校验和保护。直接改字节或用记事本编辑都会破坏校验，被识别为篡改后回退到初始值（0 分 / 0 题 / auto 主题 / 默认作业设置）。下次启动自动恢复全部用户数据；日志仍每次启动覆盖，互不影响。
 
@@ -67,9 +67,9 @@
 
 **个性化**：可切换 dark / light / green / blue 多套主题；选择 auto 时跟随系统明暗主题（读取 Windows 的 `AppsUseLightTheme` 注册表项），且在程序运行时切换系统主题会实时同步（监听 `WM_SETTINGCHANGE` 广播）。主页主题按钮只在 auto → light → dark 间循环，green / blue 在设置页选择。主题选择会立即写入 `data.dat`，下次启动自动恢复。
 
-**动态背景**：设置 → 个性化中提供「动态背景」开关（默认关闭）。开启后以当前主题的强调色及其邻近色相在静态渐变之上绘制 8 个大小分层的柔和光斑，带惯性地随机转向游走、呼吸缩放与边界柔和折返，运动明显可辨且依旧柔和；切换任意主题都会平滑过渡到对应主题色（浅色主题适度降低不透明度）；关闭时停止动画、**暂停在当前画面**而非重置，再次开启从原位置继续运动，全程连贯无跳变。开关状态写入 `data.dat` 记录键 14，重启后自动恢复。
+**动态背景（已移除）**：个性化中的「动态背景」开关及其光斑动画已于 Electron 版界面中移除，背景统一由窗口的桌面亚克力或主题纯色提供。`data.dat` 记录键 14 仍保留以兼容旧存档，程序不再读取它。
 
-**BetaUI · 液态玻璃**：设置 → 个性化中提供带 `Beta` 标识的「液态玻璃」开关及「效果强度」滑条（0–100%，默认 65%）。开启后所有主要卡片（功能卡片、面板、设置项、游戏区与入口、主题色块、聊天气泡容器等）启用对标苹果 Liquid Glass 的玻璃质感：真实背景折射模糊与饱和度提升、半透明玻璃体、亮边切割、内高光与鼠标跟随镜面光泽（光泽仅照亮卡片本身，所有卡片共享同一虚拟光源并按各自位置换算局部坐标，因此在卡片之间平滑连续、不跳变；提示气泡保持固定定位与内容宽度）；浅色主题自动切换为乳白玻璃以保证深色文字清晰。强度滑条实时控制模糊半径、通透度、高光与阴影浓淡，开关与强度分别写入 `data.dat` 记录键 15、16，重启自动恢复。
+**液态玻璃（已移除）**：个性化中原有的「液态玻璃」开关与「效果强度」滑条已从 Electron 版界面中彻底移除，界面不再包含任何液态玻璃样式；卡片保持默认的半透明毛玻璃外观。`data.dat` 记录键 15、16 仍保留以兼容旧存档，程序不再读取它们。
 
 **其他**：设置中的"更新"会打开项目 GitHub Releases 页面；"帮助"在软件界面内直接渲染 `resources/Help.md`（Markdown）；"鸣谢"在应用窗口内全窗口播放 `Thanks.mp4`（点击画面或按 Esc 退出并停止播放）；"关于"显示版本信息。
 
@@ -77,11 +77,30 @@
 
 **本仓库只包含源码，不含编译好的程序与运行库**（exe、DLL 均不入库）。有两种方式获得可运行程序：
 
-1. **从源码构建**：按下方"从源码构建"用 MinGW64 编译，并把 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 与 `ui/`、`resources/`、`logs/` 放到 exe 同目录。
+1. **从源码构建**：按下方"从源码构建"用 MinGW64 编译，并把 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll` 与 `ui/`、`resources/`、`logs/` 放到 exe 同目录。
 2. **使用分发包**：`web-dist/` 是完整分发包（exe + 全部依赖与资源），可直接整体拷贝分发——该目录按约定不入库，请从构建产物或发布页获取。
-3. **使用安装程序**：`install/` 目录保留各版本自包含安装包，以及最新版安装器源码与 `build.bat`（构建时自动从项目根目录汇总最新载荷，读取 `version.json` 命名，不额外存放旧版源码或载荷副本）；最新版安装包同时发布在项目 GitHub Releases 页面。安装后可在「设置 - 应用」/「控制面板 - 程序和功能」卸载，安装目录内也附带 `uninstall.exe`。
+3. **使用安装程序**：`install/` 目录保留各版本自包含安装包，以及最新版安装器源码与 `build.bat`（构建时自动从项目根目录汇总最新载荷，读取 `version.json` 命名，不额外存放旧版源码或载荷副本）；安装器与卸载器均静态链接运行库，仅依赖 Windows 系统 DLL；主程序所需的 `WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll` 全部随包安装，且构建时用 `install/check_deps.py` 校验安装器零第三方依赖与载荷 DLL 依赖闭包，杜绝漏打包。最新版安装包同时发布在项目 GitHub Releases 页面。安装后可在「设置 - 应用」/「控制面板 - 程序和功能」卸载，安装目录内也附带 `uninstall.exe`。
 
-程序入口为 `Student-Nightmare-Neo.exe`，双击即可启动；`ui/`、`resources/`、`logs/` 位于同目录。
+程序入口为 `Student-Nightmare-Neo.exe`，双击即可启动；当前根目录 exe 为 **Electron 版直启入口**（已设置 SNn 图标与 1.3.0.0 版本信息），`ui/`、`resources/`、`logs/` 位于同目录。
+
+**Electron 版（新版界面）**：卡片式主页，图标为内联 SVG 线条图标与 `resources/app.ico`（不再使用 emoji 或文字绘制的标记），品牌色为蓝紫双色，并保留原有 5 套主题。窗口为无边框圆角窗口，在 Windows 11 上启用**系统亚克力背景**：由系统模糊窗口后方的真实桌面并透出，界面自身不再绘制外层边框与背景；系统底色的明暗随界面主题同步。Windows 10 不支持时改用当前主题的纯色背景，同样不设外框。Electron 自带高 DPI 感知，在 125%/150% 缩放的屏幕上文字与图标保持清晰（WebView2 版的 exe 未声明 DPI 感知，会被系统拉伸而显得模糊）。根目录 `Student-Nightmare-Neo.exe` 即 Electron 运行时（`electron.exe` 改用品牌图标与版本信息），同目录放置 Electron 运行时文件（DLL / `.pak` / `locales/` 等），`resources/app/main.js` 只做一行转发加载 `electron/main.js`，数据与存档沿用根目录 `data.dat` 和 `game_saves/`；WebView2 版 exe 备份在 `.build/` 中，可随时按需重新编译覆盖。开发态运行方式如下（尚未提供 Electron 安装包）：
+
+```bash
+cd electron
+npm install --registry=https://registry.npmmirror.com
+# 首次安装后若 Electron 二进制未下载成功，手动执行一次：
+ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electron/install.js
+npx electron .
+```
+
+说明：
+
+- 界面逻辑与业务逻辑均未改动。Electron 主进程（`electron/main.js`）只负责创建窗口和转发消息；全部业务由 **C++ 引擎子进程** `electron/engine/snn-engine.exe` 执行——它就是同一份 `src/webview_main.cpp` 以 `--engine` 参数运行的程序，通过标准输入/输出与主进程交换 JSON 行（页面 `window.snn.send(msg)` → 引擎 stdin；引擎 stdout → 页面 `window.__render(obj)`），与 WebView2 版的 `chrome.webview.postMessage` / `window.__render` 完全等价。
+- 若在设置了 `ELECTRON_RUN_AS_NODE=1` 的终端（例如某些 AI 助手内置终端）里启动，会报 `app is undefined`，需先清除该变量：`env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS npx electron .`。
+- 默认开启 Chromium 沙箱。个别 Windows 环境下图形进程在沙箱内无法启动（日志出现 `GPU process isn't usable`），程序会在检测到后自动以关闭沙箱的方式重启一次，并在用户数据目录写入 `gpu-nosandbox.flag`；设置环境变量 `SNN_FORCE_SANDBOX=1` 可强制恢复沙箱。
+- 开发模式与根目录直启形态下数据均读写项目根目录的 `data.dat` 与 `game_saves/`，与 WebView2 版共用同一份存档；`electron/main.js` 依据 `resources/app/ui/index.html` 是否存在区分「完整打包」与「根目录直启/开发」两种布局。
+- **桌面亚克力背景**：Windows 11（内部版本号 22000 及以上）上主进程以 `backgroundMaterial: 'acrylic'` 创建窗口，并通过 `nativeTheme.themeSource` 让系统底色随界面主题切换为深色或浅色（`preload.js` 监听页面的 `data-theme` 后通知主进程）。页面在启用时带上 `html.acrylic` 类：背景透明、面板铺满窗口，并叠一层同色的半透明着色层，颜色按主题固定：浅色纯白、深色黑色、绿色深绿、蓝色淡蓝。
+- **Windows 10 的纯色背景**：系统不支持亚克力时不再使用渐变，页面带上 `html.solid` 类，背景为当前主题的纯色底（`--bg-theme`）：浅色纯白、深色略带灰的深灰、绿色深绿、蓝色淡蓝；窗口背景色由主进程随主题同步切换（`setBackgroundColor`），同样不设外框。命令行加 `--snn-no-acrylic` 可在 Windows 11 上预览这一方案。
 
 - **依赖**：需要系统已安装 **Microsoft Edge WebView2 Runtime**（Win10/11 通常自带；若无，需从微软官网安装 Evergreen Runtime）。
 - 打开项目仓库链接使用系统 Shell 关联程序，不会弹出临时命令行窗口；帮助文档在软件内直接渲染；鸣谢视频通过 WebView2 虚拟 host 映射（`http://snn.local/`）在应用窗口内全窗口播放，不依赖外部播放器。
@@ -95,6 +114,8 @@
 
 运行时由 C++ 将 CSS 与 JS 内联注入页面，避免本地文件路径与编码问题。宿主通过 `LoadLibrary` + `GetProcAddress` 动态加载 WebView2 Loader，因此不依赖 MSVC 的 `.lib`。
 
+**Electron 版架构**：`electron/main.js`（主进程：窗口、消息转发、引擎生命周期、GPU 沙箱兼容回退）、`electron/preload.js`（以 `contextIsolation` + `sandbox` 方式向页面暴露 `window.snn`，不开启 `nodeIntegration`）、`electron/engine/snn-engine.exe`（C++ 引擎）。引擎模式不创建窗口，而是在后台消息窗口上接收标准输入的消息并复用同一套 `HandleMessage` 处理逻辑，渲染结果改为写入标准输出；自绘标题栏仅在 Electron 下显示（`html.electron`）。`ui/icons.js` 负责标题栏按钮，并把 `app.js` 运行时写入的少量表情符号替换为 SVG 图标，使两版共用同一份 `app.js`。引擎以 `--data-dir=<根目录>` 与 `--res-dir=<根目录>` 启动，C++ 内部据此拼接 `resources/`（帮助文档、作业预览）与 `ui/`；`--res-dir` 必须是根目录而非 `resources/` 本身，否则会去读取不存在的 `resources/resources/Help.md`。
+
 **资源路径**：exe 位于主文件夹时，程序从同目录查找 `ui/`、`resources/`、`logs/`；若 exe 放在 `bin/` 子目录，则自动从上一级目录查找。两种布局都支持，因此 `web-dist/` 分发包只需整体拷贝即可。
 
 ### 从源码构建
@@ -105,10 +126,18 @@
 windres -i app.rc -o app_res.o
 g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.cpp app_res.o \
     -o Student-Nightmare-Neo.exe \
-    -luser32 -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -ldwmapi
+    -luser32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -ldwmapi -lcomdlg32 -lwinhttp
 ```
 
-其中 `-mwindows` 用于构建无控制台的 GUI 子系统程序（调试输出改由 `logs/log.txt` 承接）。`WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll` 需与 exe 同在主文件夹，`ui/`、`resources/` 也保留在主文件夹。
+其中 `-mwindows` 用于构建无控制台的 GUI 子系统程序（调试输出改由 `logs/log.txt` 承接）。`WebView2Loader.dll`、`libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll` 需与 exe 同在主文件夹，`ui/`、`resources/` 也保留在主文件夹。
+
+**构建 Electron 版的 C++ 引擎**（同一份源码，静态链接运行库，仅依赖 Windows 系统 DLL，不再需要 `WebView2Loader.dll`；仍需 `WebView2.h` 头文件用于编译）：
+
+```bash
+g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.cpp app_res.o \
+    -o electron/engine/snn-engine.exe -static \
+    -luser32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -ldwmapi -lwinhttp
+```
 
 **品牌标识**：缩写为 `SNn`，末尾 `n` 使用斜体且字号为 `N` 的黄金分割比（≈0.618），呼应 A320-neo 这类「新」版本后缀；同一标识已生成图标（`resources/app.ico`）并编译进 exe，窗口标题栏与资源管理器中均显示。
 
@@ -128,13 +157,16 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 ├── LICENSE.txt                    # GPL-3.0 许可证
 ├── app.rc                         # Windows 图标资源脚本（图标编译进 exe）
 ├── src/
-│   └── webview_main.cpp           # C++ 宿主：全部业务逻辑 + WebView2 消息桥
-├── ui/                            # 界面层：index.html / style.css / app.js（纯视图，含游戏页、24点与贪吃蛇页面）
+│   └── webview_main.cpp           # C++ 宿主/引擎：全部业务逻辑 + WebView2 消息桥（--engine 模式下作为 Electron 的引擎子进程）
+├── electron/                      # Electron 版外壳（新版界面）：main.js / preload.js / package.json
+│   └── engine/snn-engine.exe      # C++ 引擎（由 webview_main.cpp 静态编译，不入库）
+├── ui/                            # 界面层：index.html / style.css / app.js / icons.js（纯视图，含游戏页、24点与贪吃蛇页面）
 ├── resources/
 │   ├── app.ico                    # 品牌图标 SNn（n 斜体，高度为 N 的黄金分割比）
 │   ├── Help.md                    # 帮助文档（Markdown，软件内渲染）
 │   ├── HomeWork.docx              # 预览用 Word 作业（教辅排版，答案可选，每次生成覆盖；另存为时复制到用户选路径）
-│   └── Thanks.mp4                 # 鸣谢视频
+│   ├── Thanks.mp4                 # 鸣谢视频
+│   └── app/                       # 根目录直启入口（main.js 转发到 electron/main.js，package.json 指定入口）
 ├── media/                         # 视频制作工程与素材（AxR-Daydream.m4a、*.miora）
 ├── logs/log.txt                   # 运行日志（每次启动覆盖，含调试输出，自动生成）
 ├── data.dat                       # 加密用户数据存档（积分/等级/主题/作业偏好/AI 配置，跨会话保留，不入库）
@@ -148,7 +180,9 @@ g++ -std=c++17 -O2 -mwindows -I<WebView2 SDK 头文件目录> src/webview_main.c
 
 ## 已知问题与限制
 
-- 程序仅支持 Windows，且依赖 WebView2 Runtime。
+- 程序仅支持 Windows；WebView2 版依赖 WebView2 Runtime，Electron 版自带运行时不依赖。
+- Electron 版已提供根目录 `Student-Nightmare-Neo.exe` 直启形态（需连同同目录运行时文件、electron/、ui/、resources/ 一起拷贝）；独立安装包与自动更新尚未适配 Electron（现有自研安装器打包的是 WebView2 版载荷），分发方案待定。
+- WebView2 版 exe 未声明 DPI 感知，在系统缩放非 100% 的屏幕上会显得模糊；需要清晰显示请使用 Electron 版。
 - "游戏"模块已用虚线框划分「增加积分区 / 消耗积分区」，所有小游戏均在同一窗口内切换到独立游戏页面；增加积分区「24点」与消耗积分区「贪吃蛇」已实现，后续小游戏待补充。
 - 中文输入在部分输入法下可能异常，建议在"人工智能"页使用英文输入法。
 - 除"人工智能"页可选的 AI 对话外，程序默认离线运行；更新链接指向 GitHub Releases 页面，部分地区可能无法访问。

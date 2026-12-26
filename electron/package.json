@@ -1,0 +1,13 @@
+{
+  "name": "student-nightmare-neo",
+  "productName": "Student-Nightmare-Neo",
+  "version": "1.3.0",
+  "description": "Student-Nightmare-Neo Electron shell",
+  "main": "main.js",
+  "private": true,
+  "license": "GPL-3.0",
+  "author": "Francis442024",
+  "devDependencies": {
+    "electron": "^45.8.2"
+  }
+}

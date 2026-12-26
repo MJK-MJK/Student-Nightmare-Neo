@@ -42,6 +42,17 @@ static FnCreateEnv g_createEnv = nullptr;
 static HWND g_hwnd = nullptr;
 static ICoreWebView2Controller* g_controller = nullptr;
 static ICoreWebView2* g_webview = nullptr;
+
+// ---------- Electron 引擎模式（--engine）----------
+// Electron 外壳以子进程方式启动本程序并附加 --engine：不创建 WebView2，改为
+//   前端 → Electron → 本进程 stdin（每行一条 JSON 消息，交 UI 线程 HandleMessage）
+//   本进程 stdout（每行一条渲染指令 JSON）→ Electron → 前端 window.__render
+// 出题、判分、积分、存档、定时器等全部业务逻辑与 WebView2 版共用同一份代码。
+static bool g_engine = false;
+static HWND g_ownerHwnd = nullptr;   // 另存为对话框的所有者窗口（Electron 主窗口）
+static std::string g_rootOverride;   // 引擎模式：用户数据根目录（data.dat / game_saves / logs）
+static std::string g_resOverride;    // 引擎模式：由外壳传入的根目录，用于定位 resources/ 与 ui/
+#define WM_ENGINE_INPUT (WM_APP + 23)
 // 上次下发给前端的系统主题（"light"/"dark"），用于检测系统主题变化并去重
 static std::string g_lastSystemTheme;
 
@@ -74,6 +85,7 @@ static std::string AppDir() {
 // 默认布局：exe 在主文件夹（项目根目录），ui、resources、logs 为同目录下的分类文件夹。
 // 兼容布局：exe 若放在 bin/ 子目录，则自动从上一级（项目根目录）查找这些文件夹。
 static std::string RootDir() {
+    if (!g_rootOverride.empty()) return g_rootOverride; // Electron 引擎模式：数据目录由外壳指定
     std::string exe = AppDir();
     size_t pos = exe.find_last_of("\\/");
     if (pos == std::string::npos) return exe;
@@ -84,6 +96,8 @@ static std::string RootDir() {
     return exe;
 }
 static std::string DataDir(const std::string& sub) {
+    // Electron 引擎模式：资源目录由外壳指定，其余（logs 等）仍落在数据目录
+    if (!g_resOverride.empty() && (sub == "resources" || sub == "ui")) return g_resOverride + "/" + sub;
     std::string flat = AppDir() + "/" + sub;
     std::string classified = RootDir() + "/" + sub;
     std::error_code ec;
@@ -167,6 +181,7 @@ static void RenderPage(const std::string& page);
 static void RenderToast(const std::string& text);
 static void RenderSmart(const std::string& text);
 static void Render(const std::string& json);
+static void EngineEmit(const std::string& json);
 static void RenderGame24Meta();
 static void RenderMoleMeta();
 static void RenderSnakeMeta();
@@ -1114,7 +1129,7 @@ static void SaveHomeworkAs() {
 
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = g_hwnd;
+    ofn.hwndOwner = g_ownerHwnd ? g_ownerHwnd : g_hwnd; // 引擎模式下以 Electron 窗口为所有者，保证对话框置顶
     ofn.lpstrFile = fileBuf;
     ofn.nMaxFile = 1024;
     ofn.lpstrFilter = L"Word 文档 (*.docx)\0*.docx\0所有文件 (*.*)\0*.*\0";
@@ -1271,7 +1286,38 @@ public:
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT, LPCWSTR) override { return S_OK; }
 };
 
+// 引擎模式：把一条渲染指令（JSON）作为一行写入 stdout，由 Electron 转发给页面 window.__render。
+static void EngineEmit(const std::string& json) {
+    static std::mutex mu;
+    std::string line = json + "\n";
+    std::lock_guard<std::mutex> lk(mu);
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line.data(), (DWORD)line.size(), &written, nullptr);
+}
+// 引擎模式：后台线程逐块读取 stdin，按行切分后投递到 UI 线程处理（业务逻辑非线程安全，
+// 与 WebView2 版的 WebMessage 一样统一在 UI 线程执行 HandleMessage）。
+static DWORD WINAPI EngineInputThread(LPVOID) {
+    HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+    std::string buf;
+    char chunk[65536];
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(hIn, chunk, sizeof(chunk), &n, nullptr) || n == 0) break; // 管道关闭：外壳已退出
+        buf.append(chunk, n);
+        size_t pos;
+        while ((pos = buf.find('\n')) != std::string::npos) {
+            std::string* line = new std::string(buf.substr(0, pos));
+            buf.erase(0, pos + 1);
+            if (!line->empty() && (*line)[line->size() - 1] == '\r') line->pop_back();
+            if (line->empty()) { delete line; continue; }
+            if (!PostMessageW(g_hwnd, WM_ENGINE_INPUT, 0, (LPARAM)line)) { delete line; }
+        }
+    }
+    PostMessageW(g_hwnd, WM_CLOSE, 0, 0); // 与关闭窗口一致：保存未结束残局后退出
+    return 0;
+}
 static void Render(const std::string& json) {
+    if (g_engine) { EngineEmit(json); return; } // 引擎模式：渲染指令写入 stdout，由 Electron 转发
     if (!g_webview) return;
     std::string script = "window.__render && window.__render(" + json + ");";
     g_webview->ExecuteScript(Utf8ToWide(script).c_str(), new NoopHandler());
@@ -1316,7 +1362,7 @@ static void RenderScore() {
         if (!g.snakeResumeData.empty()) SnakeClearResume(); // 无积分则残局作废
         if (!g.fsResumeData.empty()) FsClearResume();
     }
-    if (!g_webview) return;
+    if (!g_webview && !g_engine) return;
     int percent = 0;
     std::string tip;
     LevelProgress(g.challengeCorrect, percent, tip);
@@ -2895,6 +2941,9 @@ static void HandleMessage(const std::string& json) {
 
     if (type == "log") {
         Log(ExtractStr(json, "text"));
+    } else if (type == "host") {
+        // 仅 Electron 引擎模式使用：外壳登记主窗口句柄，供「另存为」对话框作为所有者置顶
+        g_ownerHwnd = (HWND)(uintptr_t)_strtoui64(ExtractStr(json, "hwnd").c_str(), nullptr, 10);
     } else if (type == "ready") {
         RenderSettings();   // 先恢复主题与作业偏好，再下发系统主题与积分
         PushSystemTheme();
@@ -3234,6 +3283,12 @@ public:
 
 // ---------- 窗口过程 ----------
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_ENGINE_INPUT) {
+        // 引擎模式：UI 线程处理来自 Electron 的一条前端消息
+        std::string* line = (std::string*)l;
+        if (line) { HandleMessage(*line); delete line; }
+        return 0;
+    }
     if (m == WM_AI_CHUNK) {
         AiChunkMsg* cm = (AiChunkMsg*)l;
         std::string msg = "{\"cmd\":\"aiChunk\",\"reqId\":\"" + JsonEscape(cm->reqId) +
@@ -3323,7 +3378,20 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 // ---------- 入口 ----------
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
+    // 解析启动参数（按宽字符解析，路径含中文也安全）：--engine 进入 Electron 引擎模式
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv) {
+        for (int i = 1; i < argc; ++i) {
+            std::wstring a = argv[i];
+            if (a == L"--engine") g_engine = true;
+            else if (a.rfind(L"--data-dir=", 0) == 0) g_rootOverride = WideToUtf8(a.substr(11));
+            else if (a.rfind(L"--res-dir=", 0) == 0) g_resOverride = WideToUtf8(a.substr(10));
+        }
+        LocalFree(argv);
+    }
     InitLog();
+    if (g_engine) Log("Electron 引擎模式启动（无 WebView2，数据目录 " + RootDir() + "）");
     LoadData();
     LoadGame24Save();
     LoadMoleSave();
@@ -3338,7 +3406,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     CoInitialize(nullptr);
     srand((unsigned)time(nullptr));
 
-    HMODULE mod = LoadLibraryA("WebView2Loader.dll");
+    HMODULE mod = nullptr;
+    if (!g_engine) { // 引擎模式不加载 WebView2
+    mod = LoadLibraryA("WebView2Loader.dll");
     if (!mod) {
         Log("无法加载 WebView2Loader.dll");
         MessageBoxA(0, "缺少 WebView2Loader.dll，请确保与 exe 在同一目录。", "Student-Nightmare-Neo", MB_ICONERROR);
@@ -3360,6 +3430,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
             Log("警告：未检测到 WebView2 运行时");
         }
     }
+    } // !g_engine
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = WndProc;
@@ -3371,6 +3442,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     if (!RegisterClassW(&wc)) { Log("窗口类注册失败"); return 1; }
 
     std::wstring title = Utf8ToWide("Student-Nightmare-Neo");
+    if (g_engine) {
+        // 引擎模式：仅创建一个 message-only 消息窗口承载定时器与消息循环，不显示任何窗口
+        g_hwnd = CreateWindowW(L"StudentNightmareWebView", title.c_str(), 0,
+            0, 0, 0, 0, HWND_MESSAGE, nullptr, hInst, nullptr);
+        if (!g_hwnd) { Log("引擎消息窗口创建失败"); return 1; }
+        SetTimer(g_hwnd, 6, 1500, nullptr); // 轮询系统主题变化（与 WebView2 版一致）
+        HANDLE th = CreateThread(nullptr, 0, EngineInputThread, nullptr, 0, nullptr);
+        if (th) CloseHandle(th); else { Log("无法启动 stdin 读取线程"); return 1; }
+    } else {
     g_hwnd = CreateWindowW(L"StudentNightmareWebView", title.c_str(),
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1040, 720,
         nullptr, nullptr, hInst, nullptr);
@@ -3385,6 +3465,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         MessageBoxA(0, "无法初始化 WebView2，请确认已安装 Edge WebView2 运行时。", "Student-Nightmare-Neo", MB_ICONERROR);
         return 1;
     }
+    } // g_engine
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
