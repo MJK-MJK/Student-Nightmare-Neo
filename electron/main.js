@@ -81,6 +81,17 @@ function migrateLegacyData() {
 }
 
 // ---------- 引擎 ----------
+// 向引擎发送一条消息。引擎已退出或管道已断开时直接放弃（引擎意外退出的提示由 exit 事件负责），
+// 否则写入会抛出 EPIPE 并让主进程崩溃。
+function sendToEngine(obj) {
+    if (!engine || !engine.stdin || engine.stdin.destroyed || !engine.stdin.writable) return false;
+    try {
+        engine.stdin.write(JSON.stringify(obj) + '\n');
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
 function startEngine() {
     engineStopped = false;
     // --res-dir 传根目录：引擎内部据此拼出 resources/（Help.md、作业）与 ui/
@@ -103,6 +114,8 @@ function startEngine() {
             }
         }
     });
+    // 引擎先于主进程退出时，对 stdin 的写入会在流上触发 error 事件；不监听会成为未捕获异常
+    engine.stdin.on('error', () => { /* 管道已断开，交给引擎的 exit 事件处理 */ });
     engine.stderr.setEncoding('utf8');
     engine.stderr.on('data', () => { /* 引擎不向 stderr 输出，保持静默 */ });
     engine.on('error', (err) => {
@@ -199,6 +212,9 @@ app.on('child-process-gone', (_e, details) => {
 
 // ---------- 窗口 ----------
 function createWindow() {
+    // 仅截图（--snn-shot）且不截屏幕时，窗口保持隐藏且改用离屏渲染：不弹窗打扰桌面操作，
+    // 页面在隐藏状态下也持续重绘，截图才能反映截图前的页面变化
+    const silentShot = hasArg('--snn-shot') && !hasArg('--snn-screen');
     mainWindow = new BrowserWindow({
         width: 1180,
         height: 780,
@@ -206,7 +222,7 @@ function createWindow() {
         minHeight: 540,
         frame: false,
         show: false,
-        ...(ACRYLIC
+        ...(ACRYLIC && !silentShot
             ? { backgroundMaterial: 'acrylic', roundedCorners: true }
             : { backgroundColor: THEME_BG.dark, roundedCorners: true }),
         title: 'Student-Nightmare-Neo',
@@ -217,12 +233,12 @@ function createWindow() {
             nodeIntegration: false,
             sandbox: true,
             spellcheck: false,
+            ...(silentShot ? { offscreen: true } : {}),
             // 供 preload 解析鸣谢视频等本地资源的路径，并告知是否启用了系统亚克力背景
             additionalArguments: ['--snn-res=' + RES_DIR, ACRYLIC ? '--snn-acrylic' : '--snn-solid'],
         },
     });
-    // 仅截图（--snn-shot）且不截屏幕时，窗口保持隐藏，不打断桌面上的操作；--snn-screen 需要窗口真正显示
-    const silentShot = hasArg('--snn-shot') && !hasArg('--snn-screen');
+    // --snn-screen 需要窗口真正显示在屏幕上
     mainWindow.once('ready-to-show', () => { if (mainWindow && !silentShot) mainWindow.show(); });
     // 窗口图标（任务栏 / Alt+Tab）显式使用 resources/app.ico，不依赖主程序文件自带的图标资源
     const iconPath = path.join(RES_DIR, 'app.ico');
@@ -251,17 +267,24 @@ function createWindow() {
         mainWindow.webContents.once('did-finish-load', () => {
             setTimeout(async () => {
                 try {
+                    // 离屏截图时没有桌面可透出，铺一层模拟桌面作为背景
+                    if (silentShot) {
+                        await mainWindow.webContents.executeJavaScript(
+                            "(function(){var s=document.createElement('style');s.textContent=" +
+                            JSON.stringify('body{background:linear-gradient(135deg,#9fb3c8 0%,#c9c4dc 55%,#d8cfe6 100%) !important}') +
+                            ";document.head.appendChild(s);return true})()");
+                    }
                     const page = argValue('--snn-page');
                     const theme = argValue('--snn-theme');
                     await mainWindow.webContents.executeJavaScript(
                         (theme ? "document.documentElement.setAttribute('data-theme','" + theme + "');" : '') + 'true');
-                    if (page && engine && engine.stdin) {
-                        engine.stdin.write(JSON.stringify({ type: 'action', name: 'page', page }) + '\n');
-                    }
+                    if (page) sendToEngine({ type: 'action', name: 'page', page });
                     await new Promise((r) => setTimeout(r, argValue('--snn-wait') ? Number(argValue('--snn-wait')) : 900));
                     const probe = argValue('--snn-eval');
                     if (probe) console.log('snn-eval:', JSON.stringify(await mainWindow.webContents.executeJavaScript(probe)));
                     console.log('snn-window-bg:', mainWindow.getBackgroundColor());
+                    // 离屏渲染下留出重绘时间
+                    if (!mainWindow.isVisible()) await new Promise((r) => setTimeout(r, 600));
                     const image = await mainWindow.webContents.capturePage();
                     fs.writeFileSync(shotPath, image.toPNG());
                     // --snn-screen=<png 路径>：截取屏幕上窗口所在的区域（含系统亚克力透出的桌面），仅截窗口范围
@@ -301,8 +324,7 @@ function pushWindowState() {
 
 // ---------- IPC ----------
 ipcMain.on('snn:send', (_e, msg) => {
-    if (!engine || !engine.stdin || engine.stdin.destroyed) return;
-    try { engine.stdin.write(JSON.stringify(msg) + '\n'); } catch (_) { /* ignore */ }
+    sendToEngine(msg);
 });
 ipcMain.on('snn:win', (_e, cmd) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -353,7 +375,7 @@ if (!gotLock) {
         const hwnd = hwndBuffer && hwndBuffer.length >= 8
             ? hwndBuffer.readBigUInt64LE(0).toString()
             : '0';
-        if (engine && engine.stdin) engine.stdin.write(JSON.stringify({ type: 'host', hwnd }) + '\n');
+        sendToEngine({ type: 'host', hwnd });
         app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
     });
     app.on('window-all-closed', () => { app.quit(); });

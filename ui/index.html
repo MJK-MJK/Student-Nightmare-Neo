@@ -64,6 +64,13 @@
     <symbol id="i-win-max" viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></symbol>
     <symbol id="i-win-restore" viewBox="0 0 12 12"><path d="M4 4h6v6H4z"/><path d="M2 8V2h6"/></symbol>
     <symbol id="i-win-close" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></symbol>
+    <symbol id="i-calc" viewBox="0 0 24 24"><rect x="4" y="2.5" width="16" height="19" rx="2"/><path d="M7.5 6.5h9"/><path d="M8 11h.01M12 11h.01M16 11h.01M8 14.5h.01M12 14.5h.01M16 14.5h.01M8 18h.01M12 18h.01M16 18h.01"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-backspace" viewBox="0 0 24 24"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9L2.5 12z"/><path d="m12 9 5 6M17 9l-5 6"/></symbol>
+    <symbol id="i-sci" viewBox="0 0 24 24"><path d="M4 18c3 0 4-12 7-12s2 12 5 12 3-6 4-6"/><path d="M3 21h18"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><path d="M4 3v18h17"/><path d="M6 17c3-1 4-9 7-9s3 6 6 3"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 4l-4 16"/></symbol>
 </svg>
 
 <!-- 自绘标题栏：仅 Electron 下显示（WebView2 版使用系统标题栏） -->
@@ -128,6 +135,11 @@
                 <span class="card-icon"><svg class="ico"><use href="#i-timer"/></svg></span>
                 <span class="card-title">测试</span>
                 <span class="card-desc">50 题限时挑战</span>
+            </button>
+            <button type="button" class="card" data-go="calculator">
+                <span class="card-icon"><svg class="ico"><use href="#i-calc"/></svg></span>
+                <span class="card-title">计算器</span>
+                <span class="card-desc">标准 · 科学 · 绘图 · 程序员</span>
             </button>
             <button type="button" class="card" data-go="smart">
                 <span class="card-icon"><svg class="ico"><use href="#i-spark"/></svg></span>
@@ -450,7 +462,7 @@
 
             <div class="ai-field">
                 <label for="ai-prompt">系统提示词 <span class="hw-hint">可选</span></label>
-                <textarea id="ai-prompt" rows="3" spellcheck="false">你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。</textarea>
+                <textarea id="ai-prompt" rows="3" spellcheck="false">你是本学习系统内的 AI 学习助手，名叫小慧，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。</textarea>
             </div>
             <div class="ai-config-actions">
                 <button type="button" class="btn primary" id="ai-config-save">保存配置</button>
@@ -716,6 +728,403 @@
     </div>
 </section>
 
+<!-- 计算器（对标 Windows 计算器：标准 / 科学 / 绘图 / 程序员，当前实现标准 / 科学 / 程序员模式） -->
+<section class="page" id="page-calculator">
+    <header class="subbar calc-subbar">
+        <button type="button" class="back-btn" data-back="home"><svg class="ico"><use href="#i-back"/></svg>返回</button>
+        <button type="button" class="calc-icon-btn" id="calc-menu-btn" title="切换模式" aria-label="切换模式" aria-expanded="false"><svg class="ico"><use href="#i-menu"/></svg></button>
+        <h2><svg class="ico"><use href="#i-calc"/></svg>计算器 <span class="calc-mode-tag" id="calc-mode-tag">标准</span></h2>
+        <div class="calc-header-actions">
+            <button type="button" class="calc-icon-btn" id="calc-history-btn" title="历史记录" aria-label="历史记录" aria-expanded="false"><svg class="ico"><use href="#i-history"/></svg></button>
+        </div>
+    </header>
+
+    <div class="center-stage calc-stage">
+        <div class="calc-shell" id="calc-shell">
+            <!-- 标准模式 -->
+            <div class="calc-main" id="calc-standard-view">
+                <div class="calc-display">
+                    <div class="calc-display-top">
+                        <div class="calc-expression" id="calc-expression"></div>
+                    </div>
+                    <div class="calc-result" id="calc-result" title="计算结果">0</div>
+                </div>
+
+                <div class="calc-memory-row" id="calc-memory-row">
+                    <button type="button" class="calc-mem-key" data-calc-key="MC" title="清除内存">MC</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="MR" title="读取内存">MR</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="M+" title="加到内存">M+</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="M-" title="从内存减去">M−</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="MS" title="存入内存">MS</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="MList" title="查看内存">M∨</button>
+                </div>
+                <div class="calc-mem-pop calc-std-mem-pop hidden" id="calc-std-mem-pop">
+                    <div class="calc-mem-list" id="calc-std-mem-list"></div>
+                </div>
+
+                <div class="calc-keypad" id="calc-keypad">
+                    <button type="button" class="calc-key fn" data-calc-key="%">%</button>
+                    <button type="button" class="calc-key fn" data-calc-key="CE">CE</button>
+                    <button type="button" class="calc-key fn" data-calc-key="C">C</button>
+                    <button type="button" class="calc-key fn calc-key-icon" data-calc-key="back" aria-label="退格" title="退格（Backspace）"><svg class="ico"><use href="#i-backspace"/></svg></button>
+
+                    <button type="button" class="calc-key fn" data-calc-key="recip">1/x</button>
+                    <button type="button" class="calc-key fn" data-calc-key="square">x²</button>
+                    <button type="button" class="calc-key fn" data-calc-key="sqrt">²√x</button>
+                    <button type="button" class="calc-key op" data-calc-key="/">÷</button>
+
+                    <button type="button" class="calc-key num" data-calc-key="7">7</button>
+                    <button type="button" class="calc-key num" data-calc-key="8">8</button>
+                    <button type="button" class="calc-key num" data-calc-key="9">9</button>
+                    <button type="button" class="calc-key op" data-calc-key="*">×</button>
+
+                    <button type="button" class="calc-key num" data-calc-key="4">4</button>
+                    <button type="button" class="calc-key num" data-calc-key="5">5</button>
+                    <button type="button" class="calc-key num" data-calc-key="6">6</button>
+                    <button type="button" class="calc-key op" data-calc-key="-">−</button>
+
+                    <button type="button" class="calc-key num" data-calc-key="1">1</button>
+                    <button type="button" class="calc-key num" data-calc-key="2">2</button>
+                    <button type="button" class="calc-key num" data-calc-key="3">3</button>
+                    <button type="button" class="calc-key op" data-calc-key="+">+</button>
+
+                    <button type="button" class="calc-key num" data-calc-key="neg" title="正负号（F9）">±</button>
+                    <button type="button" class="calc-key num" data-calc-key="0">0</button>
+                    <button type="button" class="calc-key num" data-calc-key=".">.</button>
+                    <button type="button" class="calc-key op eq" data-calc-key="=">=</button>
+                </div>
+            </div>
+
+            <!-- 科学模式（对标 Windows 自带计算器科学页面） -->
+            <div class="calc-main calc-sci hidden" id="calc-scientific-view">
+                <div class="calc-display calc-sci-display">
+                    <div class="calc-display-top">
+                        <div class="calc-expression" id="calc-sci-expression"></div>
+                    </div>
+                    <div class="calc-result" id="calc-sci-result" title="计算结果">0</div>
+                </div>
+
+                <div class="calc-sci-options">
+                    <div class="calc-sci-angle-group" role="group" aria-label="角度单位">
+                        <button type="button" class="calc-unit-btn active" data-sci-angle="DEG" title="角度（F3）">DEG</button>
+                        <button type="button" class="calc-unit-btn" data-sci-angle="RAD" title="弧度（F4）">RAD</button>
+                        <button type="button" class="calc-unit-btn" data-sci-angle="GRAD" title="梯度（F5）">GRAD</button>
+                    </div>
+                    <button type="button" class="calc-unit-btn" id="calc-sci-fe" title="切换科学计数法（V）">F-E</button>
+                </div>
+
+                <div class="calc-memory-row calc-sci-memory" id="calc-sci-memory-row">
+                    <button type="button" class="calc-mem-key" data-calc-key="MC" title="清除内存">MC</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="MR" title="读取内存">MR</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="M+" title="加到内存">M+</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="M-" title="从内存减去">M−</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="MS" title="存入内存">MS</button>
+                    <button type="button" class="calc-mem-key" data-calc-key="MList" title="查看内存">M∨</button>
+                </div>
+                <div class="calc-mem-pop calc-sci-mem-pop hidden" id="calc-sci-mem-pop">
+                    <div class="calc-sci-pop-head">内存</div>
+                    <div class="calc-mem-list" id="calc-sci-mem-list"></div>
+                </div>
+
+                <div class="calc-sci-cats">
+                    <button type="button" class="calc-cat-btn" id="calc-sci-trig-btn" aria-expanded="false"><span class="calc-cat-tri">△</span>三角学<span class="calc-caret">∨</span></button>
+                    <button type="button" class="calc-cat-btn" id="calc-sci-func-btn" aria-expanded="false"><span class="calc-cat-f">ƒ</span>函数<span class="calc-caret">∨</span></button>
+                    <div class="calc-sci-pop hidden" id="calc-sci-trig-pop"></div>
+                    <div class="calc-sci-pop hidden" id="calc-sci-func-pop"></div>
+                </div>
+
+                <div class="calc-keypad calc-sci-keypad" id="calc-sci-keypad">
+                    <button type="button" class="calc-key sci-toggle" data-sci-key="second" title="切换第二功能"><span>2<sup>nd</sup></span></button>
+                    <button type="button" class="calc-key fn" data-sci-key="pi" title="圆周率 π（P）">π</button>
+                    <button type="button" class="calc-key fn" data-sci-key="e" title="自然常数 e（Shift+E）">e</button>
+                    <button type="button" class="calc-key fn" data-sci-key="C" title="全部清除">C</button>
+                    <button type="button" class="calc-key fn calc-key-icon" data-sci-key="back" title="退格（Backspace）" aria-label="退格"><svg class="ico"><use href="#i-backspace"/></svg></button>
+
+                    <button type="button" class="calc-key fn" data-sci-key="square" data-sci-alt="cube" title="平方 / 第二功能：立方">x²</button>
+                    <button type="button" class="calc-key fn" data-sci-key="recip" data-sci-alt="ceil" title="倒数 / 第二功能：向上取整">1/x</button>
+                    <button type="button" class="calc-key fn" data-sci-key="abs" data-sci-alt="floor" title="绝对值 / 第二功能：向下取整">|x|</button>
+                    <button type="button" class="calc-key fn" data-sci-key="exp" data-sci-alt="dms" title="科学计数法指数 / 第二功能：度分秒">exp</button>
+                    <button type="button" class="calc-key fn" data-sci-key="mod" data-sci-alt="percent" title="取模 / 第二功能：百分比">mod</button>
+
+                    <button type="button" class="calc-key fn" data-sci-key="sqrt" data-sci-alt="cuberoot" title="平方根 / 第二功能：立方根">²√x</button>
+                    <button type="button" class="calc-key fn" data-sci-key="lp" title="左括号">(</button>
+                    <button type="button" class="calc-key fn" data-sci-key="rp" title="右括号">)</button>
+                    <button type="button" class="calc-key fn" data-sci-key="fact" title="阶乘（!）">n!</button>
+                    <button type="button" class="calc-key op" data-sci-key="/" title="除以">÷</button>
+
+                    <button type="button" class="calc-key fn" data-sci-key="pow" data-sci-alt="nthroot" title="x 的 y 次方 / 第二功能：y 次根">xʸ</button>
+                    <button type="button" class="calc-key num" data-sci-key="7">7</button>
+                    <button type="button" class="calc-key num" data-sci-key="8">8</button>
+                    <button type="button" class="calc-key num" data-sci-key="9">9</button>
+                    <button type="button" class="calc-key op" data-sci-key="*" title="乘以">×</button>
+
+                    <button type="button" class="calc-key fn" data-sci-key="pow10" data-sci-alt="pow2" title="10 的 x 次方 / 第二功能：2 的 x 次方">10ˣ</button>
+                    <button type="button" class="calc-key num" data-sci-key="4">4</button>
+                    <button type="button" class="calc-key num" data-sci-key="5">5</button>
+                    <button type="button" class="calc-key num" data-sci-key="6">6</button>
+                    <button type="button" class="calc-key op" data-sci-key="-" title="减去">−</button>
+
+                    <button type="button" class="calc-key fn" data-sci-key="log" data-sci-alt="logy" title="常用对数 / 第二功能：任意底对数">log</button>
+                    <button type="button" class="calc-key num" data-sci-key="1">1</button>
+                    <button type="button" class="calc-key num" data-sci-key="2">2</button>
+                    <button type="button" class="calc-key num" data-sci-key="3">3</button>
+                    <button type="button" class="calc-key op" data-sci-key="+" title="加上">+</button>
+
+                    <button type="button" class="calc-key fn" data-sci-key="ln" data-sci-alt="expE" title="自然对数 / 第二功能：e 的 x 次方">ln</button>
+                    <button type="button" class="calc-key num" data-sci-key="neg" title="正负号（F9）">+/−</button>
+                    <button type="button" class="calc-key num" data-sci-key="0">0</button>
+                    <button type="button" class="calc-key num" data-sci-key=".">.</button>
+                    <button type="button" class="calc-key op eq" data-sci-key="=" title="计算（Enter）">=</button>
+                </div>
+            </div>
+
+            <!-- 程序员模式（对标 Windows 自带计算器程序员页面） -->
+            <div class="calc-main calc-prog hidden" id="calc-programmer-view">
+                <div class="calc-prog-display calc-display">
+                    <div class="calc-display-top">
+                        <div class="calc-expression" id="calc-prog-expression"></div>
+                    </div>
+                    <div class="calc-result" id="calc-prog-result" title="计算结果">0</div>
+                </div>
+
+                <div class="calc-prog-bases" id="calc-prog-bases">
+                    <button type="button" class="calc-base-row" data-prog-base="16"><i>HEX</i><span id="calc-prog-hex">0</span></button>
+                    <button type="button" class="calc-base-row active" data-prog-base="10"><i>DEC</i><span id="calc-prog-dec">0</span></button>
+                    <button type="button" class="calc-base-row" data-prog-base="8"><i>OCT</i><span id="calc-prog-oct">0</span></button>
+                    <button type="button" class="calc-base-row" data-prog-base="2"><i>BIN</i><span id="calc-prog-bin">0</span></button>
+                </div>
+
+                <div class="calc-prog-toolbar">
+                    <button type="button" class="calc-prog-tool active" id="calc-prog-kbd-btn" title="键盘输入">
+                        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="1.6"/><circle cx="12" cy="6" r="1.6"/><circle cx="18" cy="6" r="1.6"/><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/><circle cx="6" cy="18" r="1.6"/><circle cx="12" cy="18" r="1.6"/><circle cx="18" cy="18" r="1.6"/></svg>
+                    </button>
+                    <button type="button" class="calc-prog-tool" id="calc-prog-bit-btn" title="位视图">
+                        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="8" r="1.7"/><circle cx="17" cy="8" r="1.7"/><circle cx="7" cy="16" r="1.7"/><circle cx="17" cy="16" r="1.7"/></svg>
+                    </button>
+                    <button type="button" class="calc-prog-size" id="calc-prog-size-btn" title="切换字长（F6）">QWORD</button>
+                    <div class="calc-prog-tool-right">
+                        <button type="button" class="calc-mem-key" data-calc-key="MS" title="存入内存">MS</button>
+                        <button type="button" class="calc-mem-key" data-prog-key="MList" title="查看内存">M∨</button>
+                    </div>
+                </div>
+                <div class="calc-mem-pop calc-prog-mem-pop hidden" id="calc-prog-mem-pop">
+                    <div class="calc-mem-list" id="calc-prog-mem-list"></div>
+                </div>
+
+                <div class="calc-prog-body" id="calc-prog-body">
+                    <div class="calc-prog-kbd-view" id="calc-prog-kbd-view">
+                        <div class="calc-prog-cats">
+                            <div class="calc-prog-cat-wrap">
+                                <button type="button" class="calc-cat-btn" id="calc-prog-bitwise-btn" aria-expanded="false">按位<span class="calc-caret">∨</span></button>
+                                <div class="calc-sci-pop calc-prog-pop hidden" id="calc-prog-bitwise-pop"></div>
+                            </div>
+                            <div class="calc-prog-cat-wrap">
+                                <button type="button" class="calc-cat-btn" id="calc-prog-shift-btn" aria-expanded="false">移位位<span class="calc-caret">∨</span></button>
+                                <div class="calc-sci-pop calc-prog-pop hidden" id="calc-prog-shift-pop"></div>
+                            </div>
+                        </div>
+                        <div class="calc-keypad calc-prog-keypad" id="calc-prog-keypad">
+                            <button type="button" class="calc-key fn prog-hex" data-prog-key="A">A</button>
+                            <button type="button" class="calc-key fn" data-prog-key="shl" title="左移">≪</button>
+                            <button type="button" class="calc-key fn" data-prog-key="shr" title="右移">≫</button>
+                            <button type="button" class="calc-key fn" data-prog-key="clear" title="全部清除">C</button>
+                            <button type="button" class="calc-key fn calc-key-icon" data-prog-key="back" title="退格（Backspace）" aria-label="退格"><svg class="ico"><use href="#i-backspace"/></svg></button>
+
+                            <button type="button" class="calc-key fn prog-hex" data-prog-key="B">B</button>
+                            <button type="button" class="calc-key fn" data-prog-key="lp">(</button>
+                            <button type="button" class="calc-key fn" data-prog-key="rp">)</button>
+                            <button type="button" class="calc-key fn" data-prog-key="mod">%</button>
+                            <button type="button" class="calc-key op" data-prog-key="/">÷</button>
+
+                            <button type="button" class="calc-key fn prog-hex" data-prog-key="C">C</button>
+                            <button type="button" class="calc-key num" data-prog-key="7">7</button>
+                            <button type="button" class="calc-key num" data-prog-key="8">8</button>
+                            <button type="button" class="calc-key num" data-prog-key="9">9</button>
+                            <button type="button" class="calc-key op" data-prog-key="*">×</button>
+
+                            <button type="button" class="calc-key fn prog-hex" data-prog-key="D">D</button>
+                            <button type="button" class="calc-key num" data-prog-key="4">4</button>
+                            <button type="button" class="calc-key num" data-prog-key="5">5</button>
+                            <button type="button" class="calc-key num" data-prog-key="6">6</button>
+                            <button type="button" class="calc-key op" data-prog-key="-">−</button>
+
+                            <button type="button" class="calc-key fn prog-hex" data-prog-key="E">E</button>
+                            <button type="button" class="calc-key num" data-prog-key="1">1</button>
+                            <button type="button" class="calc-key num" data-prog-key="2">2</button>
+                            <button type="button" class="calc-key num" data-prog-key="3">3</button>
+                            <button type="button" class="calc-key op" data-prog-key="+">+</button>
+
+                            <button type="button" class="calc-key fn prog-hex" data-prog-key="F">F</button>
+                            <button type="button" class="calc-key num" data-prog-key="neg">+/−</button>
+                            <button type="button" class="calc-key num" data-prog-key="0">0</button>
+                            <button type="button" class="calc-key num prog-decimal" data-prog-key=".">.</button>
+                            <button type="button" class="calc-key op eq" data-prog-key="=" title="计算（Enter）">=</button>
+                        </div>
+                    </div>
+                    <div class="calc-prog-bitview hidden" id="calc-prog-bitview"></div>
+                </div>
+            </div>
+
+            <!-- 绘图模式（仅本模式采用 Windows 宽屏双栏布局） -->
+            <div class="calc-main calc-graph hidden" id="calc-graphing-view">
+                <div class="calc-graph-pane" id="calc-graph-pane">
+                    <canvas class="calc-graph-canvas" id="calc-graph-canvas"></canvas>
+                    <div class="calc-graph-tools">
+                        <button type="button" class="calc-graph-tool" id="calc-graph-trace-btn" title="追踪：悬停或方向键查看曲线坐标" aria-label="追踪" aria-pressed="false">
+                            <svg class="ico" viewBox="0 0 24 24"><path d="M7 4.5 19 12 7 19.5z"/></svg>
+                        </button>
+                        <button type="button" class="calc-graph-tool" id="calc-graph-share-btn" title="共享 / 导出图像 PNG" aria-label="共享或导出图像">
+                            <svg class="ico" viewBox="0 0 24 24"><path d="M14 4h5v5"/><path d="M19 4 10 13"/><path d="M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5"/></svg>
+                        </button>
+                        <button type="button" class="calc-graph-tool" id="calc-graph-settings-btn" title="图形设置" aria-label="图形设置" aria-expanded="false">
+                            <svg class="ico" viewBox="0 0 24 24"><path d="M4 3v18h17"/><path d="m6.5 16 4-5 3 2.5 4-5.5"/><circle cx="17.5" cy="16.5" r="2.2"/><path d="M17.5 13.2v1M17.5 19.8v1M14.2 16.5h1M19.8 16.5h1"/></svg>
+                        </button>
+                        <div class="calc-graph-settings hidden" id="calc-graph-settings">
+                            <div class="calc-gs-title">图形设置</div>
+                            <label class="calc-gs-row"><span>角度单位</span>
+                                <select id="calc-gs-angle"><option value="RAD">弧度 RAD</option><option value="DEG">角度 DEG</option><option value="GRAD">梯度 GRAD</option></select>
+                            </label>
+                            <label class="calc-gs-row"><span>图形主题</span>
+                                <select id="calc-gs-theme"><option value="match">跟随应用主题（默认）</option><option value="light">浅色</option></select>
+                            </label>
+                            <label class="calc-gs-check"><input type="checkbox" id="calc-gs-grid" checked>显示网格线</label>
+                            <label class="calc-gs-check"><input type="checkbox" id="calc-gs-labels" checked>显示坐标轴标签</label>
+                            <label class="calc-gs-check"><input type="checkbox" id="calc-gs-proportional" checked>坐标轴等比</label>
+                            <label class="calc-gs-row"><span>线宽 <b id="calc-gs-width-val">2.2</b>px</span>
+                                <input type="range" id="calc-gs-width" min="1" max="4" step="0.2" value="2.2">
+                            </label>
+                            <div class="calc-gs-title">坐标范围</div>
+                            <div class="calc-gs-range">
+                                <label>x 最小<input type="number" id="calc-gs-xmin" step="1"></label>
+                                <label>x 最大<input type="number" id="calc-gs-xmax" step="1"></label>
+                                <label>y 最小<input type="number" id="calc-gs-ymin" step="1"></label>
+                                <label>y 最大<input type="number" id="calc-gs-ymax" step="1"></label>
+                            </div>
+                            <button type="button" class="calc-gs-apply" id="calc-gs-apply">应用范围</button>
+                        </div>
+                    </div>
+                    <div class="calc-graph-zoom">
+                        <button type="button" id="calc-graph-zoom-in" title="放大（Ctrl + +）" aria-label="放大">+</button>
+                        <button type="button" id="calc-graph-zoom-out" title="缩小（Ctrl + -）" aria-label="缩小">−</button>
+                        <button type="button" id="calc-graph-zoom-fit" title="图形视图：自动最佳适配（Ctrl + 0）" aria-label="图形视图"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4" fill="currentColor" stroke="none"/><path d="M4 8.5V5.5A1.5 1.5 0 0 1 5.5 4h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3"/></svg></button>
+                    </div>
+                    <div class="calc-graph-readout hidden" id="calc-graph-readout"></div>
+                </div>
+                <div class="calc-graph-side">
+                    <div class="calc-graph-top">
+                        <div class="calc-graph-input-row" id="calc-graph-input-row">
+                            <span class="calc-graph-f">ƒ</span>
+                            <input type="text" id="calc-graph-input" class="calc-graph-input" placeholder="输入表达式" autocomplete="off" spellcheck="false" aria-label="输入表达式">
+                        </div>
+                        <div class="calc-graph-list" id="calc-graph-list"></div>
+                    </div>
+                    <div class="calc-graph-cats" id="calc-graph-cats">
+                        <div class="calc-graph-cat-wrap">
+                            <button type="button" class="calc-graph-cat" id="calc-graph-trig-btn" aria-expanded="false"><span class="calc-cat-tri">△</span>三角学<span class="calc-caret">∨</span></button>
+                            <div class="calc-graph-pop hidden" id="calc-graph-trig-pop"></div>
+                        </div>
+                        <div class="calc-graph-cat-wrap">
+                            <button type="button" class="calc-graph-cat" id="calc-graph-ineq-btn" aria-expanded="false"><span class="calc-cat-ineq">▯</span>不等式<span class="calc-caret">∨</span></button>
+                            <div class="calc-graph-pop hidden" id="calc-graph-ineq-pop"></div>
+                        </div>
+                        <div class="calc-graph-cat-wrap">
+                            <button type="button" class="calc-graph-cat" id="calc-graph-func-btn" aria-expanded="false"><span class="calc-cat-f">ƒ</span>函数<span class="calc-caret">∨</span></button>
+                            <div class="calc-graph-pop hidden" id="calc-graph-func-pop"></div>
+                        </div>
+                    </div>
+                    <div class="calc-graph-keypad" id="calc-graph-keypad">
+                        <button type="button" class="calc-gkey gk-toggle" data-gkey="second" title="切换第二功能"><span>2<sup>nd</sup></span></button>
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="pi" data-galt="sin">π</button>
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="e" data-galt="cos">e</button>
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="C">C</button>
+                        <button type="button" class="calc-gkey gk-fn calc-key-icon" data-gkey="back" title="退格" aria-label="退格"><svg class="ico"><use href="#i-backspace"/></svg></button>
+
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="square" data-galt="tan">x²</button>
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="recip" data-galt="asin">1/x</button>
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="abs" data-galt="acos">|x|</button>
+                        <button type="button" class="calc-gkey gk-var" data-gkey="x">x</button>
+                        <button type="button" class="calc-gkey gk-var" data-gkey="y">y</button>
+
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="sqrt" data-galt="atan">²√x</button>
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="lp">(</button>
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="rp">)</button>
+                        <button type="button" class="calc-gkey gk-op" data-gkey="eq">=</button>
+                        <button type="button" class="calc-gkey gk-op" data-gkey="/">÷</button>
+
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="pow" data-galt="nthroot">xʸ</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="7">7</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="8">8</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="9">9</button>
+                        <button type="button" class="calc-gkey gk-op" data-gkey="*">×</button>
+
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="pow10" data-galt="pow2">10ˣ</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="4">4</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="5">5</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="6">6</button>
+                        <button type="button" class="calc-gkey gk-op" data-gkey="-">−</button>
+
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="log" data-galt="logy">log</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="1">1</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="2">2</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="3">3</button>
+                        <button type="button" class="calc-gkey gk-op" data-gkey="+">+</button>
+
+                        <button type="button" class="calc-gkey gk-fn" data-gkey="ln" data-galt="exp">ln</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="neg">(−)</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey="0">0</button>
+                        <button type="button" class="calc-gkey gk-num" data-gkey=".">.</button>
+                        <button type="button" class="calc-gkey gk-enter" data-gkey="enter" title="绘制表达式（Enter）" aria-label="绘制表达式"><svg class="ico" viewBox="0 0 24 24"><path d="M20 6v7a3 3 0 0 1-3 3H5"/><path d="m9 12-4 4 4 4"/></svg></button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 其余模式占位（保留完整模式入口，后续按同等规格实现） -->
+            <div class="calc-coming hidden" id="calc-coming-view">
+                <span class="calc-coming-icon"><svg class="ico" id="calc-coming-ico"><use href="#i-sci"/></svg></span>
+                <h3><span id="calc-coming-title">科学</span>模式</h3>
+                <p>该模式规划对标 Windows 自带计算器，当前版本正在开发，先使用「标准」或「科学」模式完成计算。</p>
+                <ul class="calc-coming-features" id="calc-coming-features"></ul>
+                <button type="button" class="btn primary" id="calc-back-standard"><svg class="ico"><use href="#i-calc"/></svg>返回标准模式</button>
+            </div>
+        </div>
+
+        <!-- 模式选择：窗口左侧空白区域（空间不足时遮盖计算区左侧） -->
+        <aside class="calc-drawer" id="calc-drawer" aria-label="计算器模式">
+            <div class="calc-drawer-head"><svg class="ico"><use href="#i-calc"/></svg>模式</div>
+            <button type="button" class="calc-mode-item active" data-calc-mode="standard">
+                <svg class="ico"><use href="#i-calc"/></svg>
+                <span><b>标准</b><small>四则运算、百分比与内存</small></span>
+            </button>
+                <button type="button" class="calc-mode-item" data-calc-mode="scientific">
+                    <svg class="ico"><use href="#i-sci"/></svg>
+                    <span><b>科学</b><small>三角函数、对数与幂运算</small></span>
+                </button>
+            <button type="button" class="calc-mode-item" data-calc-mode="graphing">
+                <svg class="ico"><use href="#i-graph"/></svg>
+                <span><b>绘图</b><small>函数图像与坐标分析</small></span>
+            </button>
+            <button type="button" class="calc-mode-item" data-calc-mode="programmer">
+                <svg class="ico"><use href="#i-code"/></svg>
+                <span><b>程序员</b><small>进制转换、位运算与位视图</small></span>
+            </button>
+            <div class="calc-drawer-foot">支持键盘直接输入数字与运算符</div>
+        </aside>
+
+        <!-- 历史记录：窗口右侧空白区域（空间不足时遮盖计算区右侧） -->
+        <aside class="calc-history" id="calc-history" aria-label="历史记录">
+            <div class="calc-history-head">
+                <b>历史记录</b>
+                <div class="calc-history-tools">
+                    <button type="button" class="calc-icon-btn" id="calc-history-clear" title="清空历史"><svg class="ico"><use href="#i-trash"/></svg></button>
+                    <button type="button" class="calc-icon-btn" id="calc-history-close" title="关闭历史记录"><svg class="ico"><use href="#i-x"/></svg></button>
+                </div>
+            </div>
+            <div class="calc-history-list" id="calc-history-list"></div>
+            <div class="calc-history-foot">点击任意记录可把结果带入计算</div>
+        </aside>
+    </div>
+</section>
+
 <!-- 设置 -->
 <section class="page" id="page-settings">
     <header class="subbar">
@@ -798,14 +1207,15 @@
         <article class="md-body" id="help-body"></article>
     </div>
 </section>
+</div>
 
-<!-- 鸣谢（全窗口视频播放，点击画面或按 Esc 退出） -->
+<!-- 鸣谢（全窗口视频播放，点击画面或按 Esc 退出）
+     放在 .app 之外：自绘标题栏与 .app 是并列的两层，鸣谢页只有和它们同级才能盖住标题栏 -->
 <section class="page" id="page-thanks">
     <div class="thanks-stage" id="thanks-stage">
         <video id="thanks-video" src="http://snn.local/Thanks.mp4" playsinline preload="auto"></video>
     </div>
 </section>
-</div>
 
 <!-- Toast -->
 <div class="toast" id="toast"></div>

@@ -1,23 +1,8 @@
 #ifndef SNN_INSTALLER_RESOURCE_H
 #define SNN_INSTALLER_RESOURCE_H
 
-/* Embedded payload resources */
-#define IDR_APP_EXE          101
-#define IDR_WV2_LOADER       102
-#define IDR_LIBGCC           103
-#define IDR_LIBSTDCXX        104
-#define IDR_UI_HTML          105
-#define IDR_UI_CSS           106
-#define IDR_UI_JS            107
-#define IDR_APP_ICO          108
-#define IDR_HELP_MD          109
-#define IDR_HOMEWORK_DOCX    110
-#define IDR_THANKS_MP4       111
-#define IDR_HOMEWORK_TXT     112
-#define IDR_LICENSE_TXT      113
-#define IDR_README_MD        114
-#define IDR_UNINSTALLER_EXE  115
-#define IDR_LIBWINPTHREAD    116
+/* Embedded compressed Electron payload */
+#define IDR_PAYLOAD_ARCHIVE  101
 
 /* Installer dialog controls */
 #define IDD_INSTALL          200

@@ -6,22 +6,7 @@
 1 ICON "payload/app.ico"
 1 24 "installer.manifest"
 
-IDR_APP_EXE         RCDATA "payload/Student-Nightmare-Neo.exe"
-IDR_WV2_LOADER      RCDATA "payload/WebView2Loader.dll"
-IDR_LIBGCC          RCDATA "payload/libgcc_s_seh-1.dll"
-IDR_LIBSTDCXX       RCDATA "payload/libstdc++-6.dll"
-IDR_LIBWINPTHREAD   RCDATA "payload/libwinpthread-1.dll"
-IDR_UI_HTML         RCDATA "payload/ui/index.html"
-IDR_UI_CSS          RCDATA "payload/ui/style.css"
-IDR_UI_JS           RCDATA "payload/ui/app.js"
-IDR_APP_ICO         RCDATA "payload/app.ico"
-IDR_HELP_MD         RCDATA "payload/Help.md"
-IDR_HOMEWORK_DOCX   RCDATA "payload/HomeWork.docx"
-IDR_THANKS_MP4      RCDATA "payload/Thanks.mp4"
-IDR_HOMEWORK_TXT    RCDATA "payload/HomeWork.txt"
-IDR_LICENSE_TXT     RCDATA "payload/LICENSE.txt"
-IDR_README_MD       RCDATA "payload/README.md"
-IDR_UNINSTALLER_EXE RCDATA "payload/uninstaller.exe"
+IDR_PAYLOAD_ARCHIVE RCDATA "payload.cab"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION APP_VERSION_COMMA

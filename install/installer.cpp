@@ -7,8 +7,12 @@
 #include <uxtheme.h>
 #include <vssym32.h>
 
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 #include "resource.h"
 #include "version.h"
@@ -28,28 +32,74 @@ const int kClientH = 272;
 const int kMargin = 24;
 const int kRight = kClientW - kMargin;
 
-struct PayloadFile {
-    int id;
-    const wchar_t* relativePath;
-};
+#ifdef SNN_DEBUG
+void Dbg(const wchar_t* s) {
+    HANDLE h = CreateFileW(L"C:\\MJK\\snn_inst_dbg.txt", FILE_APPEND_DATA, 0, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD n = 0;
+        WriteFile(h, s, static_cast<DWORD>(wcslen(s) * sizeof(wchar_t)), &n, nullptr);
+        WriteFile(h, L"\r\n", 4, &n, nullptr);
+        CloseHandle(h);
+    }
+}
+#define DBG(x) Dbg(x)
+#else
+#define DBG(x) ((void)0)
+#endif
 
-const PayloadFile kPayload[] = {
-    { IDR_APP_EXE,         L"Student-Nightmare-Neo.exe" },
-    { IDR_WV2_LOADER,      L"WebView2Loader.dll" },
-    { IDR_LIBGCC,          L"libgcc_s_seh-1.dll" },
-    { IDR_LIBSTDCXX,       L"libstdc++-6.dll" },
-    { IDR_LIBWINPTHREAD,   L"libwinpthread-1.dll" },
-    { IDR_UI_HTML,         L"ui\\index.html" },
-    { IDR_UI_CSS,          L"ui\\style.css" },
-    { IDR_UI_JS,           L"ui\\app.js" },
-    { IDR_APP_ICO,         L"resources\\app.ico" },
-    { IDR_HELP_MD,         L"resources\\Help.md" },
-    { IDR_HOMEWORK_DOCX,   L"resources\\HomeWork.docx" },
-    { IDR_THANKS_MP4,      L"resources\\Thanks.mp4" },
-    { IDR_HOMEWORK_TXT,    L"resources\\HomeWork.txt" },
-    { IDR_LICENSE_TXT,     L"LICENSE.txt" },
-    { IDR_README_MD,       L"README.md" },
-    { IDR_UNINSTALLER_EXE, L"uninstall.exe" },
+/* LZX CAB extraction through Windows built-in cabinet.dll (loaded dynamically;
+   no third-party import or static library). */
+struct FdiErf { int erfOper; int erfType; BOOL fError; };
+struct FdiNotification {
+    long cb;
+    char* psz1;
+    char* psz2;
+    char* psz3;
+    void* pv;
+    intptr_t hf;
+    unsigned short date;
+    unsigned short time;
+    unsigned short attribs;
+    char setID[36];
+    unsigned short iCabinet;
+    unsigned short iFolder;
+    int fdie;
+};
+typedef void* HFDI;
+typedef void* (CALLBACK *FdiAllocFn)(size_t);
+typedef void (CALLBACK *FdiFreeFn)(void*);
+typedef int (CALLBACK *FdiOpenFn)(char*, int, int);
+typedef unsigned int (CALLBACK *FdiReadFn)(int, void*, unsigned int);
+typedef unsigned int (CALLBACK *FdiWriteFn)(int, void*, unsigned int);
+typedef int (CALLBACK *FdiCloseFn)(int);
+typedef long (CALLBACK *FdiSeekFn)(int, long, int);
+typedef int (CALLBACK *FdiNotifyFn)(int, FdiNotification*);
+typedef HFDI (CALLBACK *FdiCreateFn)(FdiAllocFn, FdiFreeFn, FdiOpenFn,
+                                     FdiReadFn, FdiWriteFn, FdiCloseFn,
+                                     FdiSeekFn, int, FdiErf*);
+typedef BOOL (CALLBACK *FdiCopyFn)(HFDI, char*, char*, int, FdiNotifyFn, void*, void*);
+typedef BOOL (CALLBACK *FdiDestroyFn)(HFDI);
+
+const char* kCabName = "snn_payload.cab";
+const char* kStreamName = "payload_stream.bin";
+const int kCabInputHandle = 1;
+const int kStreamOutputHandle = 2;
+
+struct CabStreamCtx {
+    const BYTE* data;
+    DWORD size;
+    DWORD pos;
+    HANDLE hOut;
+    std::wstring outPath;
+};
+CabStreamCtx* g_cabCtx = nullptr;
+
+struct ArchiveEntry {
+    std::wstring path;
+    uint64_t size;
+    uint64_t offset;
+    uint32_t crc;
 };
 
 /* UI state */
@@ -68,6 +118,7 @@ HBRUSH g_brushWhite = nullptr;
 HBRUSH g_brushLine = nullptr;
 HTHEME g_hTheme = nullptr;
 bool g_existingInstall = false;
+DWORD g_estimatedSizeKb = 320000;
 std::wstring g_statusText;
 
 std::wstring JoinPath(const std::wstring& base, const std::wstring& child) {
@@ -97,25 +148,268 @@ bool GetDefaultInstallDir(std::wstring& out) {
     return true;
 }
 
-bool WriteResourceToFile(int resourceId, const std::wstring& targetPath) {
-    HRSRC hRes = FindResourceW(g_hInst, MAKEINTRESOURCEW(resourceId),
+bool ReadExact(HANDLE h, void* buf, DWORD len) {
+    BYTE* p = static_cast<BYTE*>(buf);
+    while (len > 0) {
+        DWORD got = 0;
+        if (!ReadFile(h, p, len, &got, nullptr) || got == 0) return false;
+        p += got;
+        len -= got;
+    }
+    return true;
+}
+
+bool WriteExact(HANDLE h, const void* buf, DWORD len) {
+#ifdef SNN_DRYRUN
+    (void)h; (void)buf; (void)len;
+    return true;
+#endif
+    const BYTE* p = static_cast<const BYTE*>(buf);
+    while (len > 0) {
+        DWORD put = 0;
+        if (!WriteFile(h, p, len, &put, nullptr) || put == 0) return false;
+        p += put;
+        len -= put;
+    }
+    return true;
+}
+
+bool SeekTo(HANDLE h, uint64_t pos) {
+    LARGE_INTEGER li;
+    li.QuadPart = static_cast<LONGLONG>(pos);
+    return SetFilePointerEx(h, li, nullptr, FILE_BEGIN) != 0;
+}
+
+uint32_t Crc32Update(uint32_t crc, const BYTE* buf, DWORD len) {
+    static uint32_t table[256];
+    static bool ready = false;
+    if (!ready) {
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            table[i] = c;
+        }
+        ready = true;
+    }
+    for (DWORD i = 0; i < len; ++i) crc = table[(crc ^ buf[i]) & 0xFF] ^ (crc >> 8);
+    return crc;
+}
+
+std::wstring Utf8ToWide(const char* s, int len) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, len, nullptr, 0);
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s, len, &out[0], n);
+    return out;
+}
+
+void* CALLBACK FdiAlloc(size_t cb) { return std::malloc(cb); }
+void CALLBACK FdiFree(void* p) { std::free(p); }
+
+int CALLBACK FdiOpen(char* name, int oflag, int pmode) {
+    (void)oflag; (void)pmode;
+    CabStreamCtx* c = g_cabCtx;
+    if (!c || !name) return -1;
+    if (std::strcmp(name, kCabName) == 0) {
+        c->pos = 0;
+        return kCabInputHandle;
+    }
+    return -1;
+}
+
+unsigned int CALLBACK FdiRead(int hf, void* pv, unsigned int cb) {
+    CabStreamCtx* c = g_cabCtx;
+    if (!c || hf != kCabInputHandle) return 0;
+    DWORD avail = c->size > c->pos ? c->size - c->pos : 0;
+    DWORD take = cb < avail ? cb : avail;
+    if (take) std::memcpy(pv, c->data + c->pos, take);
+    c->pos += take;
+    return take;
+}
+
+unsigned int CALLBACK FdiWrite(int hf, void* pv, unsigned int cb) {
+    CabStreamCtx* c = g_cabCtx;
+    if (!c || hf != kStreamOutputHandle || c->hOut == INVALID_HANDLE_VALUE) return 0;
+    return WriteExact(c->hOut, pv, cb) ? cb : 0;
+}
+
+int CALLBACK FdiClose(int hf) {
+    CabStreamCtx* c = g_cabCtx;
+    if (hf == kStreamOutputHandle && c && c->hOut != INVALID_HANDLE_VALUE) {
+        CloseHandle(c->hOut);
+        c->hOut = INVALID_HANDLE_VALUE;
+        return 0;
+    }
+    if (hf == kCabInputHandle) return 0;
+    return -1;
+}
+
+long CALLBACK FdiSeek(int hf, long dist, int seektype) {
+    CabStreamCtx* c = g_cabCtx;
+    if (!c || hf != kCabInputHandle) return -1;
+    int64_t base = 0;
+    if (seektype == SEEK_CUR) base = c->pos;
+    else if (seektype == SEEK_END) base = c->size;
+    else if (seektype != SEEK_SET) return -1;
+    int64_t np = base + dist;
+    if (np < 0 || np > c->size) return -1;
+    c->pos = static_cast<DWORD>(np);
+    return static_cast<long>(np);
+}
+
+int CALLBACK FdiNotify(int fdint, FdiNotification* n) {
+    if (fdint == 2) {  /* fdintCOPY_FILE: return handle for output stream */
+        if (!n->psz1 || std::strcmp(n->psz1, kStreamName) != 0) return -1;
+        CabStreamCtx* c = g_cabCtx;
+        if (!c) return -1;
+        c->hOut = CreateFileW(c->outPath.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        return c->hOut == INVALID_HANDLE_VALUE ? -1 : kStreamOutputHandle;
+    }
+    if (fdint == 3) {  /* fdintCLOSE_FILE_INFO: close output stream */
+        return FdiClose(kStreamOutputHandle) == 0 ? 1 : -1;
+    }
+    return 0;  /* fdintCABINET_INFO / fdintPARTIAL_FILE / fdintNEXT_CABINET */
+}
+
+bool ExtractCabToStream(const BYTE* cabData, DWORD cabSize, const std::wstring& outPath) {
+    HMODULE cab = LoadLibraryW(L"cabinet.dll");  /* Windows built-in */
+    if (!cab) { DBG(L"no cabinet.dll"); return false; }
+    FdiCreateFn create = reinterpret_cast<FdiCreateFn>(GetProcAddress(cab, "FDICreate"));
+    FdiCopyFn copy = reinterpret_cast<FdiCopyFn>(GetProcAddress(cab, "FDICopy"));
+    FdiDestroyFn destroy = reinterpret_cast<FdiDestroyFn>(GetProcAddress(cab, "FDIDestroy"));
+    if (!create || !copy || !destroy) { DBG(L"no FDI exports"); FreeLibrary(cab); return false; }
+
+    CabStreamCtx ctx = {};
+    ctx.data = cabData;
+    ctx.size = cabSize;
+    ctx.pos = 0;
+    ctx.hOut = INVALID_HANDLE_VALUE;
+    ctx.outPath = outPath;
+    g_cabCtx = &ctx;
+
+    FdiErf erf = {};
+    HFDI hfdi = create(FdiAlloc, FdiFree, FdiOpen, FdiRead, FdiWrite,
+                       FdiClose, FdiSeek, 0, &erf);
+    bool ok = false;
+    if (hfdi) {
+        char cabName[] = "snn_payload.cab";
+        char cabPath[] = "";
+        BOOL r = copy(hfdi, cabName, cabPath, 0, FdiNotify, nullptr, nullptr);
+        ok = (r == TRUE) && erf.fError == FALSE;
+        if (!ok) {
+            wchar_t buf[160];
+            swprintf(buf, 160, L"FDICopy failed r=%d erf=%d/%d", (int)r, erf.erfOper, erf.erfType);
+            DBG(buf);
+        }
+        destroy(hfdi);
+    } else {
+        DBG(L"FDICreate failed");
+    }
+    if (ctx.hOut != INVALID_HANDLE_VALUE) CloseHandle(ctx.hOut);
+    g_cabCtx = nullptr;
+    FreeLibrary(cab);
+    return ok;
+}
+
+/* Decompress the LZX CAB embedded as RCDATA and release every file. */
+bool ExtractPayloadArchive(const std::wstring& dir, uint64_t* outInstalledBytes) {
+    DBG(L"extract start");
+    HRSRC hRes = FindResourceW(g_hInst, MAKEINTRESOURCEW(IDR_PAYLOAD_ARCHIVE),
                                reinterpret_cast<LPCWSTR>(RT_RCDATA));
-    if (!hRes) return false;
+    if (!hRes) { DBG(L"FindResourceW failed"); return false; }
     HGLOBAL hGlobal = LoadResource(g_hInst, hRes);
-    if (!hGlobal) return false;
-    DWORD size = SizeofResource(g_hInst, hRes);
-    void* data = LockResource(hGlobal);
-    if (!data || size == 0) return false;
+    if (!hGlobal) { DBG(L"LoadResource failed"); return false; }
+    const DWORD size = SizeofResource(g_hInst, hRes);
+    const BYTE* data = static_cast<const BYTE*>(LockResource(hGlobal));
+    if (!data || size < 32 || std::memcmp(data, "MSCF", 4) != 0) { DBG(L"bad CAB resource"); return false; }
+    wchar_t dbgbuf[160];
+    swprintf(dbgbuf, 160, L"CAB resource size=%u", size);
+    DBG(dbgbuf);
 
-    HANDLE hFile = CreateFileW(targetPath.c_str(), GENERIC_WRITE, 0, nullptr,
-                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE) return false;
+    const std::wstring tmpPath = JoinPath(dir, L"snn_payload.tmp");
+    if (!ExtractCabToStream(data, size, tmpPath)) { DBG(L"CAB extract failed"); return false; }
+    DBG(L"CAB extract OK");
 
-    DWORD written = 0;
-    bool ok = WriteFile(hFile, data, size, &written, nullptr) && written == size;
-    CloseHandle(hFile);
+    HANDLE hTmp = CreateFileW(tmpPath.c_str(), GENERIC_READ, 0, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hTmp == INVALID_HANDLE_VALUE) { DBG(L"open stream failed"); DeleteFileW(tmpPath.c_str()); return false; }
+    LARGE_INTEGER liFileSize = {};
+    if (!GetFileSizeEx(hTmp, &liFileSize)) { CloseHandle(hTmp); DeleteFileW(tmpPath.c_str()); return false; }
 
-    if (!ok) DeleteFileW(targetPath.c_str());
+    uint32_t fileCount = 0;
+    if (!ReadExact(hTmp, &fileCount, 4)) { DBG(L"bad manifest"); CloseHandle(hTmp); DeleteFileW(tmpPath.c_str()); return false; }
+    std::vector<ArchiveEntry> entries;
+    entries.reserve(fileCount);
+    uint64_t dataOffset = 4;
+    for (uint32_t i = 0; i < fileCount; ++i) {
+        uint16_t nameLen = 0;
+        if (!ReadExact(hTmp, &nameLen, 2)) { CloseHandle(hTmp); DeleteFileW(tmpPath.c_str()); return false; }
+        std::string name(nameLen, '\0');
+        if (!ReadExact(hTmp, &name[0], nameLen)) { CloseHandle(hTmp); DeleteFileW(tmpPath.c_str()); return false; }
+        ArchiveEntry e;
+        e.path = Utf8ToWide(name.data(), nameLen);
+        if (!ReadExact(hTmp, &e.size, 8) || !ReadExact(hTmp, &e.crc, 4)) {
+            CloseHandle(hTmp); DeleteFileW(tmpPath.c_str()); return false;
+        }
+        dataOffset += 2 + nameLen + 12;  /* manifest entry size */
+        e.offset = 0;  /* assigned after the whole manifest is parsed */
+        entries.push_back(e);
+    }
+    uint64_t fileDataStart = dataOffset;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        entries[i].offset = dataOffset;
+        dataOffset += entries[i].size;
+    }
+    if (dataOffset != static_cast<uint64_t>(liFileSize.QuadPart)) {
+        DBG(L"manifest total mismatch");
+        CloseHandle(hTmp); DeleteFileW(tmpPath.c_str()); return false;
+    }
+    swprintf(dbgbuf, 160, L"manifest files=%u total=%llu", fileCount,
+             static_cast<unsigned long long>(dataOffset));
+    DBG(dbgbuf);
+
+    std::vector<BYTE> copyBuf(256 * 1024);
+    bool ok = true;
+    for (size_t i = 0; i < entries.size() && ok; ++i) {
+        const ArchiveEntry& e = entries[i];
+        if (e.path.empty() || e.path.find(L"..") != std::wstring::npos) { DBG(L"bad path"); ok = false; break; }
+        std::wstring target = JoinPath(dir, e.path);
+        size_t sep = target.find_last_of(L'\\');
+        std::wstring parent = (sep == std::wstring::npos) ? dir : target.substr(0, sep);
+        if (!EnsureDir(parent)) { DBG((L"EnsureDir failed: " + parent).c_str()); ok = false; break; }
+        HANDLE hOut = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr,
+                                  CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hOut == INVALID_HANDLE_VALUE) { DBG((L"CreateFile failed: " + target).c_str()); ok = false; break; }
+        if (!SeekTo(hTmp, e.offset)) { CloseHandle(hOut); DBG(L"SeekTo failed"); ok = false; break; }
+        uint64_t rem = e.size;
+        uint32_t crc = 0xFFFFFFFFu;
+        while (rem > 0 && ok) {
+            DWORD chunk = static_cast<DWORD>(rem > copyBuf.size() ? copyBuf.size() : rem);
+            if (!ReadExact(hTmp, copyBuf.data(), chunk) ||
+                !WriteExact(hOut, copyBuf.data(), chunk)) {
+                DBG((L"copy failed: " + e.path).c_str());
+                ok = false;
+                break;
+            }
+            crc = Crc32Update(crc, copyBuf.data(), chunk);
+            rem -= chunk;
+        }
+        CloseHandle(hOut);
+        crc ^= 0xFFFFFFFFu;
+        if (crc != e.crc) {
+            swprintf(dbgbuf, 160, L"CRC mismatch: %.*ls (got %08X want %08X)",
+                     static_cast<int>(e.path.size()), e.path.c_str(), crc, e.crc);
+            DBG(dbgbuf);
+            ok = false;
+        }
+    }
+
+    CloseHandle(hTmp);
+#ifndef SNN_DEBUG
+    DeleteFileW(tmpPath.c_str());
+#endif
+    DBG(ok ? L"extract OK" : L"extract FAILED");
+    if (outInstalledBytes) *outInstalledBytes = dataOffset;
     return ok;
 }
 
@@ -179,7 +473,7 @@ bool WriteUninstallRegistry(const std::wstring& installDir) {
     SetRegString(hKey, L"InstallDate", dateBuf);
     SetRegDword(hKey, L"NoModify", 1);
     SetRegDword(hKey, L"NoRepair", 1);
-    SetRegDword(hKey, L"EstimatedSize", 15000);
+    SetRegDword(hKey, L"EstimatedSize", g_estimatedSizeKb);
 
     RegCloseKey(hKey);
     return true;
@@ -196,13 +490,9 @@ bool DoInstall(const std::wstring& requestedDir, bool desktopShortcut, bool star
     EnsureDir(JoinPath(dir, L"resources"));
     EnsureDir(JoinPath(dir, L"logs"));
 
-    for (const PayloadFile& file : kPayload) {
-        std::wstring target = JoinPath(dir, file.relativePath);
-        size_t sep = target.find_last_of(L'\\');
-        std::wstring parent = (sep == std::wstring::npos) ? dir : target.substr(0, sep);
-        if (!EnsureDir(parent)) return false;
-        if (!WriteResourceToFile(file.id, target)) return false;
-    }
+    uint64_t installedBytes = 0;
+    if (!ExtractPayloadArchive(dir, &installedBytes)) return false;
+    g_estimatedSizeKb = static_cast<DWORD>(installedBytes / 1024);
 
     std::wstring exe = JoinPath(dir, L"Student-Nightmare-Neo.exe");
     std::wstring icon = JoinPath(JoinPath(dir, L"resources"), L"app.ico");
@@ -503,6 +793,7 @@ bool HasSwitch(const std::wstring& cmd, const wchar_t* name, std::wstring* value
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
     g_hInst = hInst;
+    DBG(L"WinMain start");
     INITCOMMONCONTROLSEX icc = {};
     icc.dwSize = sizeof(icc);
     icc.dwICC = ICC_STANDARD_CLASSES | ICC_BAR_CLASSES;

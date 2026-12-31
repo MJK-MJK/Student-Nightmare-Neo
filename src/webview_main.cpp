@@ -440,8 +440,9 @@ struct G24Snapshot {
     std::string op;
 };
 
-// 默认系统提示词（面向学生学习辅导）；保留旧版文本仅用于读档自动升级
-static const char* AI_PROMPT_DEFAULT = "你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。";
+// 默认系统提示词（面向学生学习辅导，名字为小慧）；保留旧版文本仅用于读档自动升级
+static const char* AI_PROMPT_DEFAULT = "你是本学习系统内的 AI 学习助手，名叫小慧，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。";
+static const char* AI_PROMPT_V3 = "你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；遇到不确定的内容请如实说明，不编造答案。";
 static const char* AI_PROMPT_V2 = "你是本学习系统内的 AI 学习助手，面向学生辅导数学口算、四则运算、应用题与基础学科问题。请用亲切、耐心、简洁清晰的中文分步骤讲解解题思路，先引导独立思考，再给出答案；数学公式用 LaTeX（行内 $...$、块级 $$...$$）书写，重点用 Markdown 标注。遇到不确定的内容请如实说明，不编造答案。";
 static const char* AI_PROMPT_LEGACY = "你是一位友善、耐心的AI助手，请用简洁清晰的中文回答问题。";
 
@@ -836,8 +837,8 @@ static bool LoadData() {
             }
         }
     }
-    // 旧版默认提示词自动升级为学习辅导版并立即落盘；用户自定义内容保持原样
-    if (g.aiPrompt == AI_PROMPT_LEGACY || g.aiPrompt == AI_PROMPT_V2) {
+    // 旧版默认提示词自动升级为带名字的学习辅导版并立即落盘；用户自定义内容保持原样
+    if (g.aiPrompt == AI_PROMPT_LEGACY || g.aiPrompt == AI_PROMPT_V2 || g.aiPrompt == AI_PROMPT_V3) {
         g.aiPrompt = AI_PROMPT_DEFAULT;
         SaveData();
     }
@@ -1165,7 +1166,7 @@ static void SaveHomeworkAs() {
 #endif
 }
 
-// 智能计算器 + 彩蛋（原程序智能模块逻辑）
+// 隐藏交互（原程序智能模块逻辑；算式不再输出计算结果）
 static void SmartRun(const std::string& input) {
     Log(input);
     std::string out;
@@ -1173,54 +1174,18 @@ static void SmartRun(const std::string& input) {
         RenderPage("home");
         return;
     }
-    if (input.find("名字") != std::string::npos || input.find("鍚嶅瓧") != std::string::npos) {
-        out = "小樱";
-    } else if (input.find("Francis") != std::string::npos || input.find("francis") != std::string::npos ||
-               input.find("閽熼渿瀹?") != std::string::npos) {
+    if (input.find("名字") != std::string::npos) {
+        out = "小慧";
+    } else if (input.find("Francis") != std::string::npos || input.find("francis") != std::string::npos) {
         out = "这是我牛逼的作者";
         OpenWithShell("https://francis442024.github.io/Francis_442024.github.io/");
-    } else if (input.find("甯?") != std::string::npos) {
+    } else if (input.find("钟震宇") != std::string::npos) {
         out = "钟震宇最帅";
     } else if (input.find("LHQ") != std::string::npos) {
         out = "I_See_You";
     } else {
-        // 四则运算：与原程序一致，取最后一个出现的运算符位置
-        size_t loc = std::string::npos;
-        if (input.find('+') != std::string::npos) loc = input.find('+');
-        if (input.find('-') != std::string::npos) loc = input.find('-');
-        if (input.find('*') != std::string::npos) loc = input.find('*');
-        if (input.find('/') != std::string::npos) loc = input.find('/');
-        if (loc == std::string::npos) {
-            out = "请输入如 12+8 的表达式";
-        } else {
-            // 向左/右扫描数字边界
-            size_t a = 0, b = input.size();
-            if (loc > 0) {
-                size_t i = loc - 1;
-                while (true) {
-                    if (input[i] < '0' || input[i] > '9') { a = i + 1; break; }
-                    if (i == 0) { a = 0; break; }
-                    i--;
-                }
-            }
-            for (size_t i = loc + 1; i < input.size(); i++) {
-                if (input[i] < '0' || input[i] > '9') { b = i; break; }
-            }
-            if (a >= loc || b <= loc + 1) {
-                out = "请输入如 12+8 的表达式";
-            } else {
-                int one = std::atoi(input.substr(a, loc - a).c_str());
-                int two = std::atoi(input.substr(loc + 1, b - loc - 1).c_str());
-                int da = 0;
-                char op = input[loc];
-                if (op == '+') da = one + two;
-                else if (op == '-') da = one - two;
-                else if (op == '*') da = one * two;
-                else { if (two == 0) { out = "除数不能为0！"; Log(out); RenderSmart(out); return; } da = one / two; }
-                out = "计算结果：" + std::to_string(da);
-                Log(out);
-            }
-        }
+        // 输入算式（及其他未匹配内容）不再输出计算结果
+        return;
     }
     RenderSmart(out);
 }
@@ -1761,6 +1726,157 @@ static bool ReadGameSave(const std::string& fileName,
             strs.push_back({ key, StrObfuscate(payload) }); // 流异或对称可逆
     }
     return true;
+}
+
+// ---------- 计算器历史独立存档 calc_history.dat（与 data.dat 同格式 + LZSS 轻度压缩） ----------
+// 与主存档同目录，外层格式与 data.dat 完全一致：
+// magic("SNDT") + version + count(3) + 记录×3 + 64 位 FNV-1a 校验；
+// 记录 [key:1][type:1][len:4][payload:len]，整数高低半字混淆、字符串位置派生流异或。
+// 历史 JSON 先做 LZSS 轻度压缩（窗口 2048、匹配 3–34 字节），压缩不划算时原样存储；
+// 解压后长度需与原始长度记录一致，且整体仍受 FNV 校验保护。
+static std::string CalcHistoryPath() { return RootDir() + "/calc_history.dat"; }
+enum CalcHistKey : uint8_t { CHK_RAW_SIZE = 1, CHK_METHOD = 2, CHK_DATA = 3 };
+
+static bool LzssCompress(const std::string& in, std::string& out) {
+    static const int WIN = 2048, MINM = 3, MAXM = 34, HSIZE = 4096;
+    const int n = (int)in.size();
+    out.clear();
+    if (n >= (2 * 1024 * 1024)) return false;
+    std::vector<int> head(HSIZE, -1), prev(n, -1);
+    auto hash3 = [&](int i) -> int {
+        return (((unsigned char)in[i] * 257u + (unsigned char)in[i + 1] * 31u +
+                 (unsigned char)in[i + 2]) & (HSIZE - 1));
+    };
+    std::string tokens;
+    size_t flagPos = 0;
+    int bit = 0;
+    out.push_back(0); // 首个标志位占位
+    for (int i = 0; i < n; ) {
+        int bestLen = 0, bestDist = 0;
+        if (i + MINM <= n) {
+            int h = hash3(i);
+            int cand = head[h], tries = 0;
+            while (cand >= 0 && i - cand <= WIN && tries < 32) {
+                int lim = std::min(MAXM, n - i);
+                int l = 0;
+                while (l < lim && in[cand + l] == in[i + l]) ++l;
+                if (l > bestLen && l >= MINM) { bestLen = l; bestDist = i - cand; }
+                cand = prev[cand]; ++tries;
+            }
+        }
+        if (i + MINM <= n) {
+            int h = hash3(i);
+            prev[i] = head[h]; head[h] = i;
+        }
+        if (bestLen >= MINM) {
+            out[flagPos] = (char)((uint8_t)out[flagPos] | (1 << bit));
+            uint16_t code = (uint16_t)(((bestDist - 1) << 5) | (bestLen - MINM));
+            out.push_back((char)(code & 0xFF));
+            out.push_back((char)((code >> 8) & 0xFF));
+            i += bestLen;
+        } else {
+            out.push_back(in[i++]);
+        }
+        if (++bit == 8) { bit = 0; flagPos = out.size(); out.push_back(0); }
+    }
+    return out.size() < in.size();
+}
+
+static bool LzssDecompress(const std::string& in, size_t rawSize, std::string& out) {
+    static const int MINM = 3;
+    out.clear();
+    out.reserve(rawSize);
+    size_t p = 0;
+    while (p < in.size()) {
+        uint8_t flags = (uint8_t)in[p++];
+        for (int b = 0; b < 8 && p < in.size(); ++b) {
+            if (flags & (1 << b)) {
+                if (p + 2 > in.size()) return false;
+                uint16_t code = (uint16_t)(uint8_t)in[p] | ((uint16_t)(uint8_t)in[p + 1] << 8);
+                p += 2;
+                size_t dist = (size_t)(code >> 5) + 1;
+                size_t len = (size_t)(code & 31) + MINM;
+                if (dist > out.size() || out.size() + len > rawSize) return false;
+                for (size_t k = 0; k < len; ++k) out.push_back(out[out.size() - dist]);
+            } else {
+                out.push_back(in[p++]);
+            }
+            if (out.size() > rawSize) return false;
+        }
+    }
+    return out.size() == rawSize;
+}
+
+static void SaveCalcHistoryJson(const std::string& json) {
+    std::string payload;
+    int64_t method = 0;
+    if (LzssCompress(json, payload)) method = 1;
+    else payload = json;
+    std::string rec;
+    AppendIntRec(rec, (DataKey)CHK_RAW_SIZE, (int64_t)json.size());
+    AppendIntRec(rec, (DataKey)CHK_METHOD, method);
+    AppendStrRec(rec, (DataKey)CHK_DATA, payload);
+    std::string body;
+    PutU32(body, DATA_MAGIC);
+    PutU32(body, DATA_VERSION);
+    PutU32(body, 3);
+    body += rec;
+    uint64_t check = Fnv1a64((const uint8_t*)body.data(), body.size());
+    std::ofstream f(fs::path(Utf8ToWide(CalcHistoryPath())), std::ios::trunc | std::ios::binary);
+    if (!f) { Log("警告：无法保存计算器历史到 calc_history.dat"); return; }
+    f.write(body.data(), body.size());
+    f.write((const char*)&check, sizeof(check));
+    f.flush();
+}
+
+static std::string LoadCalcHistoryJson() {
+    std::error_code ec;
+    std::string path = CalcHistoryPath();
+    if (!fs::exists(fs::path(Utf8ToWide(path)), ec)) return "";
+    uint64_t size = fs::file_size(fs::path(Utf8ToWide(path)), ec);
+    if (ec || size < 16u) { Log("计算器历史存档长度异常，回退空历史"); return ""; }
+    std::ifstream f(fs::path(Utf8ToWide(path)), std::ios::binary);
+    if (!f) return "";
+    std::string body((size_t)size - 8, 0);
+    uint64_t check = 0;
+    f.read(&body[0], body.size());
+    f.read((char*)&check, sizeof(check));
+    if (!f) return "";
+    if (GetU32(body, 0) != DATA_MAGIC || GetU32(body, 4) != DATA_VERSION ||
+        Fnv1a64((const uint8_t*)body.data(), body.size()) != check) {
+        Log("计算器历史存档校验失败（疑似篡改），回退空历史");
+        return "";
+    }
+    uint32_t count = GetU32(body, 8);
+    size_t p = 12;
+    int64_t rawSize = -1, method = -1;
+    std::string payload;
+    bool hasData = false;
+    for (uint32_t i = 0; i < count && p + 6 <= body.size(); ++i) {
+        uint8_t key = (uint8_t)body[p], type = (uint8_t)body[p + 1];
+        uint32_t len = GetU32(body, p + 2); p += 6;
+        if (p + len > body.size()) break;
+        std::string v = body.substr(p, len); p += len;
+        if (key == CHK_RAW_SIZE && type == DT_INT && len == 8)
+            rawSize = (int64_t)DecryptScore(GetU32(v, 0), GetU32(v, 4));
+        else if (key == CHK_METHOD && type == DT_INT && len == 8)
+            method = (int64_t)DecryptScore(GetU32(v, 0), GetU32(v, 4));
+        else if (key == CHK_DATA && type == DT_STR) {
+            payload = StrObfuscate(v); hasData = true;
+        }
+    }
+    if (!hasData || rawSize < 0 || (size_t)rawSize > (2 * 1024 * 1024)) return "";
+    std::string out;
+    if (method == 1) {
+        if (!LzssDecompress(payload, (size_t)rawSize, out)) {
+            Log("计算器历史解压失败，回退空历史");
+            return "";
+        }
+    } else if (method == 0) {
+        if (payload.size() != (size_t)rawSize) return "";
+        out = payload;
+    } else return "";
+    return out;
 }
 
 // ---------- 24点：有解出题 + 括号表达式求值 + 存档 ----------
@@ -2952,6 +3068,11 @@ static void HandleMessage(const std::string& json) {
         RenderMoleMeta();   // 同步口算打地鼠入口卡片纪录
         RenderSnakeMeta();  // 同步经典贪吃蛇入口卡片纪录与可用状态
         RenderFsMeta();     // 同步跟随贪吃蛇入口卡片纪录与可用状态
+        // 计算器历史独立存档 calc_history.dat（与 data.dat 同格式 + LZSS 轻度压缩）
+        Render("{\"cmd\":\"calcHistory\",\"json\":\"" + JsonEscape(LoadCalcHistoryJson()) + "\"}");
+    } else if (type == "calcHistorySave") {
+        // 历史变动时立即压缩落盘到 calc_history.dat，不再写入浏览器 localStorage
+        SaveCalcHistoryJson(ExtractStr(json, "json"));
     } else if (type == "action") {
         if (name == "page") {
             std::string page = ExtractStr(json, "page");
